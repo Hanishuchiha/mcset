@@ -213,7 +213,7 @@ export const TunnelView: React.FC<TunnelViewProps> = ({ server, serverStatus }) 
               </span>
             </div>
             <span className="text-xs text-muted-foreground">
-              Windows Job Object Protected
+              Isolated Process Guard
             </span>
           </div>
 
@@ -320,7 +320,7 @@ export const TunnelView: React.FC<TunnelViewProps> = ({ server, serverStatus }) 
             <span>Portal Tunnel Architecture &amp; Security</span>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            MCSet integrates <strong className="text-foreground">gosuda/portal-tunnel</strong> to publish your local Minecraft TCP port to trustless public relays. A cryptographic identity (<span className="font-mono text-[11px] text-foreground">identity.json</span>) is stored with your server profile so that your tunnel hostname remains consistent across sessions. Raw TCP forwarding is isolated and managed under a Windows Job Object with zero open ports on your local router.
+            MCSet integrates <strong className="text-foreground">gosuda/portal-tunnel</strong> to publish your local Minecraft TCP port to trustless public relays. A cryptographic identity (<span className="font-mono text-[11px] text-foreground">identity.json</span>) is stored with your server profile so that your tunnel hostname remains consistent across sessions. Raw TCP forwarding is isolated and managed under a process guard with zero open ports on your local router.
           </p>
         </div>
 

@@ -19,10 +19,12 @@ import {
   ShieldCheck,
   Coffee,
   Download,
+  Sliders,
 } from "lucide-react";
 import { ServerProfile, ServerStatus, PortalServerStatus } from "../types";
 import { api } from "../lib/api";
 import { ShareServerModal } from "./ShareServerModal";
+import { EditServerModal } from "./EditServerModal";
 import { detectJavaIssue } from "../lib/javaDetection";
 
 interface ConsoleViewProps {
@@ -31,6 +33,7 @@ interface ConsoleViewProps {
   onStart: () => void;
   onStop: () => void;
   onRestart: () => void;
+  onProfileUpdated?: (updated: ServerProfile) => void;
 }
 
 export const ConsoleView: React.FC<ConsoleViewProps> = ({
@@ -39,6 +42,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   onStart,
   onStop,
   onRestart,
+  onProfileUpdated,
 }) => {
   const [logs, setLogs] = useState<string[]>([]);
   const [command, setCommand] = useState("");
@@ -52,6 +56,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     lan_ip: null,
   });
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [commandHistory, setCommandHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
   const [portalStatus, setPortalStatus] = useState<PortalServerStatus | null>(null);
   const [isPortalBusy, setIsPortalBusy] = useState(false);
   const [isVerifyingPortal, setIsVerifyingPortal] = useState(false);
@@ -136,8 +143,21 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 
     const cmdToSend = command.trim();
     setCommand("");
+    setCommandHistory((prev) =>
+      prev[0] === cmdToSend ? prev : [cmdToSend, ...prev].slice(0, 50)
+    );
+    setHistoryIndex(-1);
     try {
       await api.sendConsoleCommand(server.id, cmdToSend);
+    } catch (err) {
+      setLogs((prev) => [...prev, `[MCSet Error]: ${String(err)}`]);
+    }
+  };
+
+  const handleQuickCommand = async (cmd: string) => {
+    if (!isRunning) return;
+    try {
+      await api.sendConsoleCommand(server.id, cmd);
     } catch (err) {
       setLogs((prev) => [...prev, `[MCSet Error]: ${String(err)}`]);
     }
@@ -336,6 +356,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 
         {/* Lifecycle action buttons */}
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsEditModalOpen(true)}
+            className="px-3 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1.5 transition-colors"
+            title="Edit RAM, Port, Java Runtime & JVM Flags"
+          >
+            <Sliders className="w-3.5 h-3.5 text-emerald-400" /> Edit Settings
+          </button>
+
           {isRunning || isStarting ? (
             <>
               <button
@@ -986,6 +1014,25 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           <div ref={logEndRef} />
         </div>
 
+        {/* Quick Commands Bar (when server is running) */}
+        {isRunning && (
+          <div className="px-3 py-1.5 bg-secondary/20 border-t border-border/60 flex items-center gap-1.5 overflow-x-auto select-none">
+            <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mr-1 shrink-0">
+              Quick:
+            </span>
+            {["list", "tps", "save-all", "time set day", "weather clear", "help"].map((qc) => (
+              <button
+                key={qc}
+                type="button"
+                onClick={() => handleQuickCommand(qc)}
+                className="px-2 py-0.5 rounded bg-secondary/80 hover:bg-emerald-500/15 hover:text-emerald-300 border border-border hover:border-emerald-500/30 text-[10px] font-mono text-muted-foreground transition-colors shrink-0"
+              >
+                /{qc}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Command Input Bar */}
         <form
           onSubmit={handleSendCommand}
@@ -997,11 +1044,29 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
             disabled={!isRunning}
             placeholder={
               isRunning
-                ? "Enter server command (e.g. op PlayerName, say Hello, help)..."
+                ? "Enter server command (Up/Down for history, e.g. op PlayerName, say Hello)..."
                 : "Server must be running to execute console commands."
             }
             value={command}
             onChange={(e) => setCommand(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowUp") {
+                if (commandHistory.length === 0) return;
+                e.preventDefault();
+                const nextIdx = Math.min(historyIndex + 1, commandHistory.length - 1);
+                setHistoryIndex(nextIdx);
+                setCommand(commandHistory[nextIdx]);
+              } else if (e.key === "ArrowDown") {
+                if (historyIndex <= 0) {
+                  setHistoryIndex(-1);
+                  setCommand("");
+                } else {
+                  const nextIdx = historyIndex - 1;
+                  setHistoryIndex(nextIdx);
+                  setCommand(commandHistory[nextIdx]);
+                }
+              }
+            }}
             className="flex-1 bg-transparent text-foreground placeholder:text-muted-foreground/50 text-xs focus:outline-none disabled:cursor-not-allowed font-mono-console"
           />
           <button
@@ -1019,6 +1084,16 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
         serverStatus={status}
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
+      />
+
+      <EditServerModal
+        server={server}
+        isOpen={isEditModalOpen}
+        isRunning={isRunning || isStarting}
+        onClose={() => setIsEditModalOpen(false)}
+        onSaved={(updated) => {
+          if (onProfileUpdated) onProfileUpdated(updated);
+        }}
       />
     </div>
   );

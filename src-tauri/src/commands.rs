@@ -4,6 +4,10 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::ai_agent::AiAgent;
+use crate::app_updater::{
+    AppUpdateAsset, AppUpdateDownloadResult, AppUpdateInfo, AppUpdateInstallResult,
+    AppUpdaterManager, CURRENT_APP_VERSION, UpdatePackageKind, current_install_kind,
+};
 use crate::backup_manager::BackupManager;
 use crate::config_manager::ConfigManager;
 use crate::database::Database;
@@ -21,6 +25,9 @@ use crate::models::{
     WorldDetails,
 };
 use crate::modpack_manager::ModpackManager;
+use crate::openrouter_oauth::{
+    OpenRouterFreeModel, OpenRouterOAuthManager, fetch_live_free_models, normalize_openrouter_model,
+};
 use crate::portal_manager::PortalManager;
 use crate::security::SecurityPolicy;
 use crate::server_lifecycle::ServerLifecycleManager;
@@ -35,6 +42,8 @@ pub struct AppState {
     pub software_manager: Arc<SoftwareProviderManager>,
     pub portal_manager: Arc<PortalManager>,
     pub modpack_manager: Arc<ModpackManager>,
+    pub openrouter_oauth: Arc<OpenRouterOAuthManager>,
+    pub app_updater: Arc<AppUpdaterManager>,
     pub data_dir: PathBuf,
 }
 
@@ -835,21 +844,35 @@ pub async fn get_ai_config(state: State<'_, AppState>) -> Result<AiProviderConfi
         .db
         .get_setting("ai_provider")
         .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "openai".to_string());
+        .unwrap_or_else(|| "openrouter".to_string());
     let api_key = state
         .db
         .get_setting("ai_api_key")
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    let model = state
+    let raw_model = state
         .db
         .get_setting("ai_model")
         .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+        .unwrap_or_default();
+    let model = if provider == "openrouter" {
+        normalize_openrouter_model(&raw_model)
+    } else if raw_model.trim().is_empty() {
+        "gpt-4o-mini".to_string()
+    } else {
+        raw_model
+    };
     let base_url = state
         .db
         .get_setting("ai_base_url")
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .or_else(|| {
+            if provider == "openrouter" {
+                Some("https://openrouter.ai/api/v1".to_string())
+            } else {
+                None
+            }
+        });
 
     Ok(AiProviderConfig {
         provider,
@@ -861,6 +884,7 @@ pub async fn get_ai_config(state: State<'_, AppState>) -> Result<AiProviderConfi
 
 #[tauri::command]
 pub async fn save_ai_config(
+    app: AppHandle,
     state: State<'_, AppState>,
     config: AiProviderConfig,
 ) -> Result<bool, String> {
@@ -882,6 +906,7 @@ pub async fn save_ai_config(
             .set_setting("ai_base_url", base)
             .map_err(|e| e.to_string())?;
     }
+    let _ = app.emit("ai-config-changed", &config);
     Ok(true)
 }
 
@@ -903,6 +928,92 @@ pub async fn chat_with_ai(
 pub async fn stop_ai(state: State<'_, AppState>) -> Result<bool, String> {
     state.ai_agent.stop();
     Ok(true)
+}
+
+fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("Failed to open URL in browser: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("Failed to open URL in browser: {}", e))?;
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("Failed to open URL in browser: {}", e))?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn connect_openrouter_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AiProviderConfig, String> {
+    let api_key = state
+        .openrouter_oauth
+        .connect(|auth_url| open_url_in_browser(auth_url))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let existing_model = state
+        .db
+        .get_setting("ai_model")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+
+    let model = normalize_openrouter_model(&existing_model);
+    let base_url = "https://openrouter.ai/api/v1".to_string();
+
+    state
+        .db
+        .set_setting("ai_provider", "openrouter")
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_setting("ai_api_key", &api_key)
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_setting("ai_model", &model)
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_setting("ai_base_url", &base_url)
+        .map_err(|e| e.to_string())?;
+
+    let updated = AiProviderConfig {
+        provider: "openrouter".to_string(),
+        api_key,
+        model,
+        base_url: Some(base_url),
+    };
+    let _ = app.emit("ai-config-changed", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn cancel_openrouter_oauth(state: State<'_, AppState>) -> Result<bool, String> {
+    state.openrouter_oauth.cancel();
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn get_openrouter_free_models() -> Result<Vec<OpenRouterFreeModel>, String> {
+    fetch_live_free_models().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -988,30 +1099,7 @@ pub async fn open_server_directory(
 
 #[tauri::command]
 pub async fn open_browser_url(url: String) -> Result<bool, String> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .spawn()
-            .map_err(|e| format!("Failed to open URL in browser: {}", e))?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&url)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL in browser: {}", e))?;
-    }
-
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&url)
-            .spawn()
-            .map_err(|e| format!("Failed to open URL in browser: {}", e))?;
-    }
-
+    open_url_in_browser(&url).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -2687,6 +2775,118 @@ pub async fn create_server_folder(
             .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {}", e))?;
     Ok(true)
+}
+
+// ==========================================
+// IN-APP GITHUB RELEASE UPDATER COMMANDS
+// ==========================================
+
+#[tauri::command]
+pub async fn get_app_update_context(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let install_kind = current_install_kind();
+    let running_servers = state.lifecycle.get_running_server_ids();
+    let running_tunnels = state.portal_manager.get_running_tunnel_ids();
+    Ok(json!({
+        "current_version": format!("v{}", CURRENT_APP_VERSION),
+        "install_kind": install_kind,
+        "install_kind_label": install_kind.display_label(),
+        "active_servers_count": running_servers.len(),
+        "active_tunnels_count": running_tunnels.len(),
+    }))
+}
+
+#[tauri::command]
+pub async fn check_app_update(state: State<'_, AppState>) -> Result<AppUpdateInfo, String> {
+    state
+        .app_updater
+        .check_for_update()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn download_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    asset: AppUpdateAsset,
+) -> Result<AppUpdateDownloadResult, String> {
+    let result = state
+        .app_updater
+        .download_update(&app, &version, &asset)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let _ = state.db.record_operation(
+        None,
+        "download_app_update",
+        &format!(
+            "Downloaded MCSet {} ({}, verified_sha256={})",
+            version, asset.name, result.verified_sha256
+        ),
+        true,
+    );
+
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn cancel_app_update(state: State<'_, AppState>) -> Result<(), String> {
+    state.app_updater.cancel_download();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    staged_path: String,
+    package_kind: UpdatePackageKind,
+    expected_sha256: Option<String>,
+    stop_active_servers: bool,
+) -> Result<AppUpdateInstallResult, String> {
+    let running_servers = state.lifecycle.get_running_server_ids();
+    let running_tunnels = state.portal_manager.get_running_tunnel_ids();
+
+    if (!running_servers.is_empty() || !running_tunnels.is_empty()) && !stop_active_servers {
+        return Err(format!(
+            "ACTIVE_PROCESSES_RUNNING:{} active server(s) and {} tunnel(s) are currently running. Stop them before installing the update.",
+            running_servers.len(),
+            running_tunnels.len()
+        ));
+    }
+
+    if !running_servers.is_empty() || !running_tunnels.is_empty() {
+        log::info!(
+            "[Updater] Stopping {} active server(s) and {} tunnel(s) before applying update",
+            running_servers.len(),
+            running_tunnels.len()
+        );
+        state.lifecycle.stop_all();
+        state.portal_manager.stop_all();
+    }
+
+    let result = state
+        .app_updater
+        .install_staged_update(&staged_path, package_kind, expected_sha256.as_deref())
+        .map_err(|e| e.to_string())?;
+
+    let _ = state.db.record_operation(
+        None,
+        "install_app_update",
+        &format!("Initiated MCSet update action: {}", result.action),
+        true,
+    );
+
+    if result.will_exit_app {
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            app_clone.exit(0);
+        });
+    }
+
+    Ok(result)
 }
 
 #[cfg(test)]

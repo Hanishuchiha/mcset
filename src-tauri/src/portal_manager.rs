@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter};
 use crate::models::{PortalServerStatus, PortalTunnelState, ServerProfile};
 
 /// Pinned official Portal release version and metadata
-pub const PINNED_PORTAL_VERSION: &str = "v2.6.4";
+pub const PINNED_PORTAL_VERSION: &str = "v2.8.0";
 
 /// Official release asset metadata for supported operating systems and architectures
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,32 +32,32 @@ pub fn resolve_platform_asset(os: &str, arch: &str) -> Result<PortalPlatformAsse
         ("windows", "x86_64") => Ok(PortalPlatformAsset {
             asset_name: "portal-windows-amd64.exe",
             executable_name: "portal.exe",
-            sha256_hash: "925b07552420c31b1445aa8ea9ea246b0060abea1e367b2401de7c33a8dca988",
+            sha256_hash: "6ca198d0242181a4ed9fb3b132a43a601b34db7279a96c0f56fb35c19679e73e",
         }),
         ("windows", "aarch64") => Ok(PortalPlatformAsset {
             asset_name: "portal-windows-arm64.exe",
             executable_name: "portal.exe",
-            sha256_hash: "b307beb6c286be245ec4373487f5dc29467fe423a54eccdc4cdc62d2c4188fb9",
+            sha256_hash: "95401e629733bce46b7cdeec61c5f0325820499e849524d19932e4cc95150b72",
         }),
         ("linux", "x86_64") => Ok(PortalPlatformAsset {
             asset_name: "portal-linux-amd64",
             executable_name: "portal",
-            sha256_hash: "ff9a8315b9f503360a12a4fabc416510842171fa63077555f2601291d7fe8aee",
+            sha256_hash: "96ecec1190da4460fd435f83f6eb319dc1d2dbba220fdc94f9289ca151bac15b",
         }),
         ("linux", "aarch64") => Ok(PortalPlatformAsset {
             asset_name: "portal-linux-arm64",
             executable_name: "portal",
-            sha256_hash: "6bf408e14a3e25ce93aa09c63cef6290e33d3f85d0ad5976b129a4622969e0ad",
+            sha256_hash: "385cf1a33e5b910eee621bf60a9fa9dc0dc8e20f66245cff6664b64df1968c65",
         }),
         ("macos", "x86_64") => Ok(PortalPlatformAsset {
             asset_name: "portal-darwin-amd64",
             executable_name: "portal",
-            sha256_hash: "5de971b628349afad022fa08620e8dc8384de18ea07927e264a8e03ca4064235",
+            sha256_hash: "1c419d3cddc3cd38156dba25fe495365754c053bd1d1527615221101a6ad3824",
         }),
         ("macos", "aarch64") => Ok(PortalPlatformAsset {
             asset_name: "portal-darwin-arm64",
             executable_name: "portal",
-            sha256_hash: "76d245e307f1a080c97d9247cc724907d2c0b0052702a5097ae866a87c5292ad",
+            sha256_hash: "02c893c7fe629ca29e170d74ac83becd63d93c215b8efee267d87f651da130fa",
         }),
         _ => Err(anyhow!(
             "Unsupported platform or architecture for Portal Tunnel: {}-{}. Official binaries are provided for x86_64 and arm64 on Windows, Linux, and macOS.",
@@ -787,8 +787,12 @@ impl PortalManager {
             public_address
         );
 
-        // Immediate update to state so UI shows address with zero latency
+        // Immediate update to state so UI shows address with zero latency,
+        // without clobbering an already-verified active multi-relay endpoint
         self.update_status(server_id, Some(app), |s| {
+            if s.is_verified {
+                return;
+            }
             s.public_address = Some(public_address.clone());
             s.relay_url = relay_url.clone();
             s.local_port = local_port;
@@ -809,6 +813,9 @@ impl PortalManager {
         std::thread::spawn(move || {
             let mut is_connected = false;
             for attempt in 1..=4 {
+                if !this_clone.processes.lock().unwrap().contains_key(&s_id) {
+                    return;
+                }
                 if Self::verify_public_endpoint(&endpoint) {
                     is_connected = true;
                     log::info!(
@@ -821,9 +828,21 @@ impl PortalManager {
                 std::thread::sleep(Duration::from_millis(1500));
             }
 
+            if !this_clone.processes.lock().unwrap().contains_key(&s_id) {
+                return;
+            }
+
             let now = chrono::Utc::now().timestamp();
 
             this_clone.update_status(&s_id, Some(&app_handle), |s| {
+                // Keep an already-verified primary endpoint instead of letting another relay overwrite it
+                let is_current_endpoint = s.public_address.as_deref() == Some(endpoint.as_str());
+                if s.is_verified && !is_current_endpoint {
+                    return;
+                }
+                if !is_connected && s.public_address.is_some() && !is_current_endpoint {
+                    return;
+                }
                 s.public_address = Some(endpoint.clone());
                 s.local_port = local_port;
                 s.is_verified = is_connected;
@@ -950,6 +969,23 @@ mod tests {
             endpoint,
             "minecraft-8acd90ad6a7e58e6b40601f1fe10436476d1062b.gosunuts.xyz:40003"
         );
+
+        // Portal v2.8.0 multi-relay TCP allocation & HTTPS relay_status ignore check
+        let v28_tcp = r#"{"level":"info","address":"0xD09353DF966C1b1F0e5C0d5519BcE8E7d43eEc0E","tcp_addr":"portal.dps0340.win:40006","time":"2026-12-02T20:21:09+05:30","message":"raw transport endpoints allocated"}"#;
+        let v28_result = PortalManager::parse_portal_endpoint(v28_tcp);
+        assert_eq!(
+            v28_result,
+            Some(("portal.dps0340.win:40006".to_string(), None))
+        );
+
+        let v28_short_domain = r#"{"level":"info","address":"0xD09353DF966C1b1F0e5C0d5519BcE8E7d43eEc0E","tcp_addr":"s-h.day:50006","time":"2026-12-02T20:21:10+05:30","message":"raw transport endpoints allocated"}"#;
+        assert_eq!(
+            PortalManager::parse_portal_endpoint(v28_short_domain),
+            Some(("s-h.day:50006".to_string(), None))
+        );
+
+        let v28_https_line = r#"{"level":"info","event":"relay_status","relay_url":"https://portal.dps0340.win","state":"ready","public_url":"https://minecraft.portal.dps0340.win:443","time":"2026-12-02T20:21:09+05:30","message":"service ready at https://minecraft.portal.dps0340.win:443"}"#;
+        assert!(PortalManager::parse_portal_endpoint(v28_https_line).is_none());
     }
 
     #[test]
@@ -988,11 +1024,16 @@ mod tests {
 
     #[test]
     fn test_resolve_platform_asset_all_supported_architectures() {
+        assert_eq!(PINNED_PORTAL_VERSION, "v2.8.0");
+
         // Windows x86_64
         let win64 = resolve_platform_asset("windows", "x86_64").expect("win64 must be supported");
         assert_eq!(win64.asset_name, "portal-windows-amd64.exe");
         assert_eq!(win64.executable_name, "portal.exe");
-        assert_eq!(win64.sha256_hash.len(), 64);
+        assert_eq!(
+            win64.sha256_hash,
+            "6ca198d0242181a4ed9fb3b132a43a601b34db7279a96c0f56fb35c19679e73e"
+        );
 
         // Windows arm64
         let win_arm =

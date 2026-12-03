@@ -703,7 +703,7 @@ impl AiAgent {
             Err(e) => {
                 return Err(anyhow!(
                     "Connection was closed or timed out while receiving AI response (HTTP {}): {}. \
-                     Note: Free tier models on OpenRouter can be very slow or queued. Consider choosing a fast free model like 'google/gemini-2.0-flash-exp:free' or 'meta-llama/llama-3.3-70b-instruct:free'.",
+                     Note: Free tier models on OpenRouter can be rate-limited or busy. Consider trying another live free model such as 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free', or 'openrouter/free'.",
                     status,
                     e
                 ));

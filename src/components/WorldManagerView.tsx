@@ -3,7 +3,7 @@ import {
   Globe,
   Flame,
   Moon,
-    Upload,
+  Upload,
   RefreshCw,
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   Compass,
   HardDrive,
   Layers,
+  Trash2,
 } from "lucide-react";
 import { ServerProfile, ServerStatus, WorldDetails } from "../types";
 import { api } from "../lib/api";
@@ -88,6 +89,7 @@ export const WorldManagerView: React.FC<WorldManagerViewProps> = ({
         confirmText: "Delete All & Reset World",
         variant: "danger",
         onConfirm: async () => {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
           try {
             await api.resetDimension(server.id, "all");
             notifySuccess("Entire world reset successfully. A fresh world will be generated on next start.");
@@ -110,6 +112,7 @@ export const WorldManagerView: React.FC<WorldManagerViewProps> = ({
       confirmText: `Reset ${dimLabel}`,
       variant: "danger",
       onConfirm: async () => {
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         try {
           await api.resetDimension(server.id, dimension);
           notifySuccess(`${dimLabel} dimension reset successfully.`);
@@ -325,9 +328,42 @@ export const WorldManagerView: React.FC<WorldManagerViewProps> = ({
               <strong>Why reset The Nether?</strong> If a major Minecraft Nether update is released or ancient debris mining has stripped regions, purging the Nether regenerates new structures based on current world generation.
             </li>
             <li>
-              <strong>Automatic Safety:</strong> Resetting dimensions never modifies your player inventories, ender chests, or Overworld builds.
+              <strong>Automatic Safety:</strong> Resetting Nether or End alone never modifies your player inventories, ender chests, or Overworld builds.
             </li>
           </ul>
+        </div>
+
+        {/* Danger Zone: Full World Wipe (Overworld + Nether + End) */}
+        <div className="p-5 rounded-xl bg-rose-950/25 border-2 border-rose-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg shadow-rose-950/20">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/40 shrink-0 mt-0.5">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                  Danger Zone
+                </span>
+                <h3 className="text-sm font-bold text-rose-200">
+                  Delete All Worlds (Including Overworld)
+                </h3>
+              </div>
+              <p className="text-xs text-rose-200/80 leading-relaxed max-w-2xl">
+                Permanently deletes <code className="font-mono text-rose-300">{worldInfo?.level_name || "world"}</code> (Overworld, Nether, End, player inventories, and structures). Your server will generate a brand-new world from scratch on next start.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleResetDimension("all")}
+            disabled={isRunning}
+            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold rounded-xl shadow-md shadow-rose-600/25 flex items-center gap-2 transition-all shrink-0 cursor-pointer"
+            title={isRunning ? "Stop the server before deleting all worlds" : "Permanently delete Overworld, Nether, and End"}
+          >
+            <Trash2 className="w-4 h-4" />
+            Reset Entire World
+          </button>
         </div>
       </div>
 

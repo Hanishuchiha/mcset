@@ -2,13 +2,13 @@
 
 > **A modern, lightweight, high-performance Minecraft server manager with native AI assistant integration, built with Tauri 2, Rust, and React.**
 
-[![Latest Release](https://img.shields.io/github/v/release/Chandi371/mcset?color=emerald&logo=github)](https://github.com/Chandi371/mcset/releases/latest)
-[![Showcase Site](https://img.shields.io/badge/Showcase-GitHub%20Pages-emerald?logo=githubpages)](https://chandi371.github.io/mcset/)
+[![Latest Release](https://img.shields.io/github/v/release/Hanishuchiha/mcset?color=emerald&logo=github)](https://github.com/Hanishuchiha/mcset/releases/latest)
+[![Showcase Site](https://img.shields.io/badge/Showcase-GitHub%20Pages-emerald?logo=githubpages)](https://hanishuchiha.github.io/mcset/)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-blue?logo=tauri)](https://tauri.app/)
 [![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react)](https://react.dev/)
 [![Rust](https://img.shields.io/badge/Rust-1.90+-orange?logo=rust)](https://www.rust-lang.org/)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20NC%201.0.0-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/Chandi371/mcset/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/Hanishuchiha/mcset/releases)
 
 ---
 
@@ -65,12 +65,12 @@
 
 | Package | Type | Description | Download |
 | :--- | :--- | :--- | :--- |
-| **Windows Setup** | `.exe` | Windows NSIS installer (Recommended) | [Download `mcset_0.1.0_x64-setup.exe`](https://github.com/Chandi371/mcset/releases/download/v0.1.0/mcset_0.1.0_x64-setup.exe) |
-| **Windows MSI** | `.msi` | Windows Installer package | [Download `mcset_0.1.0_x64_en-US.msi`](https://github.com/Chandi371/mcset/releases/download/v0.1.0/mcset_0.1.0_x64_en-US.msi) |
-| **Portable Executable** | `.exe` | Standalone portable executable | [Download `mcset.exe`](https://github.com/Chandi371/mcset/releases/download/v0.1.0/mcset.exe) |
-| **Source Archive** | `.zip` | Complete repository source bundle | [Download `mcset-v0.1.0-source.zip`](https://github.com/Chandi371/mcset/releases/download/v0.1.0/mcset-v0.1.0-source.zip) |
+| **Windows Setup** | `.exe` | Windows NSIS installer (Recommended) | [Download `mcset_0.1.0_x64-setup.exe`](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_x64-setup.exe) |
+| **Windows MSI** | `.msi` | Windows Installer package | [Download `mcset_0.1.0_x64_en-US.msi`](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_x64_en-US.msi) |
+| **Portable Executable** | `.exe` | Standalone portable executable | [Download `mcset.exe`](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset.exe) |
+| **Source Archive** | `.zip` | Complete repository source bundle | [Download `mcset-v0.1.0-source.zip`](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset-v0.1.0-source.zip) |
 
-All official release artifacts are hosted directly on the [GitHub Releases Page](https://github.com/Chandi371/mcset/releases).
+All official release artifacts are hosted directly on the [GitHub Releases Page](https://github.com/Hanishuchiha/mcset/releases).
 
 ---
 
@@ -85,7 +85,7 @@ All official release artifacts are hosted directly on the [GitHub Releases Page]
 ### Quick Start
 ```bash
 # 1. Clone repository
-git clone https://github.com/Chandi371/mcset.git
+git clone https://github.com/Hanishuchiha/mcset.git
 cd mcset
 
 # 2. Install frontend dependencies

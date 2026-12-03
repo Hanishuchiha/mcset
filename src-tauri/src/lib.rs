@@ -1,4 +1,5 @@
 pub mod ai_agent;
+pub mod app_updater;
 pub mod backup_manager;
 pub mod commands;
 pub mod config_manager;
@@ -8,6 +9,7 @@ pub mod java_manager;
 pub mod mcp_tools;
 pub mod models;
 pub mod modpack_manager;
+pub mod openrouter_oauth;
 pub mod portal_manager;
 pub mod process_guard;
 pub mod security;
@@ -15,9 +17,11 @@ pub mod server_lifecycle;
 pub mod software_manager;
 
 use ai_agent::AiAgent;
+use app_updater::AppUpdaterManager;
 use commands::AppState;
 use database::Database;
 use mcp_tools::McpToolEngine;
+use openrouter_oauth::OpenRouterOAuthManager;
 use portal_manager::PortalManager;
 use server_lifecycle::ServerLifecycleManager;
 use software_manager::SoftwareProviderManager;
@@ -84,6 +88,8 @@ pub fn run() {
                 app.handle().clone(),
             ));
             let ai_agent = Arc::new(AiAgent::new(mcp_engine.clone()));
+            let openrouter_oauth = Arc::new(OpenRouterOAuthManager::new());
+            let app_updater = Arc::new(AppUpdaterManager::new(data_dir.clone()));
 
             app.manage(AppState {
                 db,
@@ -93,6 +99,8 @@ pub fn run() {
                 software_manager,
                 portal_manager,
                 modpack_manager,
+                openrouter_oauth,
+                app_updater,
                 data_dir,
             });
 
@@ -180,6 +188,9 @@ pub fn run() {
             commands::save_ai_config,
             commands::chat_with_ai,
             commands::stop_ai,
+            commands::connect_openrouter_oauth,
+            commands::cancel_openrouter_oauth,
+            commands::get_openrouter_free_models,
             commands::get_minecraft_versions,
             commands::get_minecraft_required_java,
             commands::resolve_provider_build,
@@ -218,6 +229,11 @@ pub fn run() {
             commands::save_text_file,
             commands::delete_server_path,
             commands::create_server_folder,
+            commands::get_app_update_context,
+            commands::check_app_update,
+            commands::download_app_update,
+            commands::cancel_app_update,
+            commands::install_app_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

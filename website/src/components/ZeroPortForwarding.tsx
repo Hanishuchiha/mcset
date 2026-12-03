@@ -36,7 +36,7 @@ export const ZeroPortForwarding: React.FC = () => {
               },
               {
                 title: 'Cryptographic Binary Integrity Verification',
-                desc: 'Portal binaries (v2.6.4) are verified against embedded SHA-256 hashes before execution on Windows, macOS, and Linux.',
+                desc: 'Portal binaries (v2.8.0) are verified against embedded SHA-256 hashes before execution on Windows, macOS, and Linux.',
               },
             ].map((item, idx) => (
               <div key={idx} className="flex items-start gap-3">

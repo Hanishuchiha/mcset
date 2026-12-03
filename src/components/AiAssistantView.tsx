@@ -20,6 +20,8 @@ import {
   Copy,
   Loader2,
   Check,
+  ExternalLink,
+  PanelLeft,
 } from "lucide-react";
 import {
   AiChatMessage,
@@ -95,8 +97,8 @@ const CodeBlock: React.FC<{ language?: string; value: string }> = ({ language, v
   );
 };
 
-/** Quick copy button for entire chat message */
-const CopyMessageButton: React.FC<{ text: string; isUser?: boolean }> = ({ text, isUser }) => {
+/** Compact copy button for messages */
+const CopyMessageButton: React.FC<{ text: string }> = ({ text }) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -108,23 +110,20 @@ const CopyMessageButton: React.FC<{ text: string; isUser?: boolean }> = ({ text,
 
   return (
     <button
+      type="button"
       onClick={handleCopy}
-      className={`opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-[10px] flex items-center gap-1 absolute top-2.5 right-2.5 shadow-sm z-10 select-none ${
-        isUser
-          ? "bg-emerald-600/70 hover:bg-emerald-600 text-white"
-          : "bg-secondary/90 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/60"
-      }`}
-      title="Copy message text"
+      className="opacity-0 group-hover:opacity-100 transition-opacity px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1 text-muted-foreground hover:text-foreground hover:bg-secondary/80 select-none"
+      title="Copy message"
     >
       {copied ? (
         <>
           <Check className="w-3 h-3 text-emerald-400" />
-          <span className="text-[10px] font-medium text-emerald-400">Copied</span>
+          <span className="text-emerald-400 font-medium">Copied</span>
         </>
       ) : (
         <>
           <Copy className="w-3 h-3" />
-          <span className="text-[10px]">Copy</span>
+          <span>Copy</span>
         </>
       )}
     </button>
@@ -137,7 +136,9 @@ const MarkdownRenderer: React.FC<{ content: string; className?: string }> = ({
   className = "",
 }) => {
   return (
-    <div className={`prose-sm max-w-none text-xs leading-relaxed space-y-2 break-words select-text ${className}`}>
+    <div
+      className={`max-w-none text-[13px] leading-6 text-foreground/95 break-words select-text [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${className}`}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -147,16 +148,16 @@ const MarkdownRenderer: React.FC<{ content: string; className?: string }> = ({
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-xs font-bold text-foreground border-b border-border/40 pb-0.5 mt-2.5 mb-1 text-emerald-400">
+            <h2 className="text-xs font-bold border-b border-border/40 pb-0.5 mt-2.5 mb-1 text-emerald-400">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
             <h3 className="text-xs font-semibold text-foreground mt-2 mb-0.5">{children}</h3>
           ),
-          p: ({ children }) => <p className="mb-2 leading-relaxed">{children}</p>,
-          ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1.5 pl-1">{children}</ul>,
-          ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1.5 pl-1">{children}</ol>,
+          p: ({ children }) => <p className="mb-2.5 leading-6">{children}</p>,
+          ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-2 pl-1">{children}</ul>,
+          ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-2 pl-1">{children}</ol>,
           li: ({ children }) => <li className="text-foreground/90">{children}</li>,
           blockquote: ({ children }) => (
             <blockquote className="border-l-2 border-emerald-500/60 pl-3 italic text-muted-foreground my-2">
@@ -451,8 +452,11 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     return sessions[0]?.id || "session-default";
   });
 
-  const [showSessionsSidebar, setShowSessionsSidebar] = useState<boolean>(true);
+  const [showSessionsSidebar, setShowSessionsSidebar] = useState<boolean>(false);
+  const [showQuickPrompts, setShowQuickPrompts] = useState<boolean>(false);
+  const [toolCount, setToolCount] = useState<number | null>(null);
   const [input, setInput] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Track loading per session to prevent cross-chat indicator bleed
   const [loadingSessionIds, setLoadingSessionIds] = useState<Record<string, boolean>>({});
   const [liveSteps, setLiveSteps] = useState<
@@ -467,6 +471,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const [liveThought, setLiveThought] = useState<string | null>(null);
   const [liveStreamingText, setLiveStreamingText] = useState<string | null>(null);
   const [aiConfig, setAiConfig] = useState<AiProviderConfig | null>(null);
+  const [connectingOpenRouter, setConnectingOpenRouter] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const isUserScrolledUpRef = useRef(false);
@@ -492,6 +497,22 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
   useEffect(() => {
     api.getAiConfig().then((cfg) => setAiConfig(cfg));
+    api
+      .getMcpTools()
+      .then((tools) => {
+        if (Array.isArray(tools)) setToolCount(tools.length);
+      })
+      .catch(() => {});
+
+    let unlistenConfig: (() => void) | undefined;
+    api
+      .listenAiConfigChanged((cfg) => {
+        setAiConfig(cfg);
+        setError(null);
+      })
+      .then((fn) => {
+        unlistenConfig = fn;
+      });
 
     let unlisten: (() => void) | undefined;
     api.listenAiEvents((event) => {
@@ -538,6 +559,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
     return () => {
       if (unlisten) unlisten();
+      if (unlistenConfig) unlistenConfig();
     };
   }, []);
 
@@ -637,13 +659,36 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     }
   };
 
+  const handleConnectOpenRouter = async () => {
+    setConnectingOpenRouter(true);
+    setError(null);
+    try {
+      const updated = await api.connectOpenRouterOAuth();
+      setAiConfig(updated);
+    } catch (err) {
+      setError(`OpenRouter connection failed: ${String(err)}`);
+    } finally {
+      setConnectingOpenRouter(false);
+    }
+  };
+
+  const handleCancelOpenRouter = async () => {
+    try {
+      await api.cancelOpenRouterOAuth();
+    } catch {
+      // Ignore cancel errors
+    } finally {
+      setConnectingOpenRouter(false);
+    }
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
     if (!text || isCurrentSessionLoading) return;
 
     if (!aiConfig?.api_key && aiConfig?.provider !== "ollama") {
       setError(
-        "Please configure your AI Provider API key in Settings (or use local Ollama) to use the AI Technician."
+        "Connect to OpenRouter (or configure an AI provider in Settings) to use the AI Technician."
       );
       return;
     }
@@ -820,51 +865,100 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     },
   ];
 
+  const starterCards = [
+    {
+      title: "Diagnose Server Lag",
+      subtitle: "Check TPS, tick lag, memory, and bottlenecks",
+      prompt: "This server is lagging a lot. Can you diagnose the performance, check TPS and tick lag, explain what's causing the bottleneck, and recommend how to fix it?",
+    },
+    {
+      title: "Inspect Logs & Crashes",
+      subtitle: "Find errors, warnings, or crash causes",
+      prompt: "Inspect the recent server logs and any latest crash report, then explain errors or recommended fixes.",
+    },
+    {
+      title: "Find Mods or Modpacks",
+      subtitle: "Search Modrinth and install compatible packs",
+      prompt: "Recommend essential performance mods or plugins on Modrinth compatible with my active server.",
+    },
+    {
+      title: "Check Java & Settings",
+      subtitle: "Verify OpenJDK version & server.properties",
+      prompt: "Check what Java version my server needs, verify my server.properties settings, and suggest improvements.",
+    },
+  ];
+
   return (
-    <div className="flex-1 flex flex-col h-full bg-background overflow-hidden p-6 space-y-4">
-      {/* Top Header */}
-      <div className="flex items-center justify-between bg-card border border-border p-4 rounded-xl shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shadow-lg shadow-emerald-500/10 shrink-0">
-            <Bot className="w-5 h-5" />
+    <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
+      {/* Slim Top Header Bar */}
+      <div className="px-5 py-3 border-b border-border/80 bg-card/50 flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setShowSessionsSidebar(!showSessionsSidebar)}
+            className={`p-2 rounded-lg border text-xs transition-colors flex items-center gap-1.5 shrink-0 ${
+              showSessionsSidebar
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                : "bg-secondary/60 text-muted-foreground border-border hover:text-foreground"
+            }`}
+            title="Toggle chat history"
+          >
+            <PanelLeft className="w-4 h-4" />
+            <span className="hidden sm:inline font-medium">History ({sessions.length})</span>
+          </button>
+
+          <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+            <Bot className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-foreground">AI Server Technician</h2>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-medium">
-                26 MCP Tools Active
-              </span>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm font-bold text-foreground">AI Technician</h2>
+              {toolCount !== null && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 font-mono">
+                  {toolCount} tools
+                </span>
+              )}
+              {aiConfig && (
+                <button
+                  type="button"
+                  onClick={onNavigateToSettings}
+                  className="text-[10px] px-2 py-0.5 rounded-full bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border font-mono truncate max-w-[220px] transition-colors"
+                  title="Change AI provider or model in Settings"
+                >
+                  {aiConfig.model}
+                </button>
+              )}
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Active Server Context:{" "}
+            <p className="text-[11px] text-muted-foreground truncate">
+              Context:{" "}
               {activeServer ? (
-                <span className="text-emerald-400 font-semibold">
+                <span className="text-emerald-400 font-medium">
                   {activeServer.name} ({activeServer.server_type} {activeServer.minecraft_version})
                 </span>
               ) : (
-                <span className="text-amber-400">No server selected</span>
+                <span className="text-amber-400">No active server selected</span>
               )}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={handleClearCurrentChat}
+              className="px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 transition-colors flex items-center gap-1"
+              title="Clear messages in this conversation"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Clear</span>
+            </button>
+          )}
           <button
-            onClick={() => setShowSessionsSidebar(!showSessionsSidebar)}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 ${
-              showSessionsSidebar
-                ? "bg-secondary text-foreground border-border"
-                : "bg-card text-muted-foreground border-border hover:text-foreground"
-            }`}
-            title="Toggle chat sessions history sidebar"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Chats ({sessions.length})</span>
-          </button>
-
-          <button
+            type="button"
             onClick={handleNewChat}
-            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium transition-colors flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors flex items-center gap-1.5"
             title="Start a new chat session"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -873,22 +967,22 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         </div>
       </div>
 
-      {/* Main Chat Workspace */}
-      <div className="flex-1 flex gap-4 min-h-0 overflow-hidden">
-        {/* Left Sessions Sidebar */}
+      {/* Main Split Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Collapsible History Drawer */}
         {showSessionsSidebar && (
-          <div className="w-64 bg-card border border-border rounded-xl flex flex-col overflow-hidden shrink-0 shadow-sm animate-in fade-in duration-200">
-            <div className="p-3 border-b border-border flex items-center justify-between bg-secondary/30">
-              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+          <aside className="w-60 bg-card/40 border-r border-border/80 flex flex-col overflow-hidden shrink-0 animate-in fade-in duration-150">
+            <div className="px-3.5 py-2.5 border-b border-border/60 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                Chat History ({sessions.length})
+                Conversations
               </span>
               <button
                 onClick={handleNewChat}
                 className="p-1 hover:bg-secondary rounded text-muted-foreground hover:text-foreground transition-colors"
                 title="New Chat"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -906,7 +1000,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                         : "hover:bg-secondary/60 text-muted-foreground hover:text-foreground border border-transparent"
                     }`}
                   >
-                    <div className="flex flex-col min-w-0 pr-6">
+                    <div className="flex flex-col min-w-0 pr-5">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate font-medium">{sess.title}</span>
                         {isSessionActiveLoading && (
@@ -915,7 +1009,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       </div>
                       <span className="text-[10px] opacity-60 flex items-center gap-1 mt-0.5">
                         <Clock className="w-2.5 h-2.5" />
-                        {formatTimeAgo(sess.updatedAt)} • {Array.isArray(sess?.messages) ? sess.messages.length : 0} msgs
+                        {formatTimeAgo(sess.updatedAt)} • {Array.isArray(sess?.messages) ? sess.messages.length : 0}
                       </span>
                     </div>
 
@@ -930,174 +1024,181 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 );
               })}
             </div>
-
-            <div className="p-2 border-t border-border bg-secondary/20">
-              <button
-                onClick={handleClearCurrentChat}
-                className="w-full py-1.5 px-2 text-[11px] text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors flex items-center justify-center gap-1.5"
-                title="Clear messages in the current conversation"
-              >
-                <Trash2 className="w-3 h-3" /> Clear Current Chat
-              </button>
-            </div>
-          </div>
+          </aside>
         )}
 
-        {/* Chat Messages Window */}
-        <div className="flex-1 bg-card border border-border rounded-xl flex flex-col overflow-hidden shadow-sm relative">
-          {/* Active Chat Title Subheader */}
-          <div className="px-4 py-2 border-b border-border/70 bg-secondary/20 flex items-center justify-between select-none">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-foreground truncate max-w-md">
-                {activeSession.title}
-              </span>
-              <span className="text-[10px] text-muted-foreground">
-                ({messages.length} messages)
-              </span>
-            </div>
-            <span className="text-[10px] text-muted-foreground">
-              Last active: {formatTimeAgo(activeSession.updatedAt)}
-            </span>
-          </div>
-
+        {/* Centered Editorial Conversation Column */}
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
           <div
             ref={messagesContainerRef}
             onScroll={handleScroll}
-            className="flex-1 p-6 overflow-y-auto space-y-4 select-text overscroll-contain"
+            className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 select-text overscroll-contain"
           >
-            {messages.map((m, idx) => {
-              const isUser = m.role === "user";
-              const isTool = m.role === "tool";
+            <div className="max-w-3xl mx-auto space-y-5">
+              {messages.map((m, idx) => {
+                const isUser = m.role === "user";
+                const isTool = m.role === "tool";
 
-              if (isTool) {
+                if (isTool) {
+                  return (
+                    <div key={idx} className="pl-10 flex justify-start">
+                      <CollapsibleToolOutput
+                        content={m.content}
+                        toolCallId={m.tool_call_id || undefined}
+                        onApprovalResolved={handleApprovalResolved}
+                      />
+                    </div>
+                  );
+                }
+
+                if (isUser) {
+                  return (
+                    <div key={idx} className="flex justify-end items-end gap-2 group">
+                      <div className="pb-1">
+                        <CopyMessageButton text={m.content} />
+                      </div>
+                      <div className="max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 bg-emerald-500/15 border border-emerald-500/30 text-foreground text-[13px] leading-relaxed shadow-sm">
+                        <p className="whitespace-pre-wrap select-text">{m.content}</p>
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
-                  <div key={idx} className="flex justify-start">
-                    <CollapsibleToolOutput
-                      content={m.content}
-                      toolCallId={m.tool_call_id || undefined}
-                      onApprovalResolved={handleApprovalResolved}
-                    />
-                  </div>
-                );
-              }
-
-              return (
-                <div
-                  key={idx}
-                  className={`flex gap-3 group relative ${isUser ? "justify-end" : "justify-start"}`}
-                >
-                  {!isUser && (
-                    <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 mt-1 shadow-sm select-none">
+                  <div key={idx} className="flex items-start gap-3 group">
+                    <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5 select-none">
                       <Bot className="w-4 h-4" />
                     </div>
-                  )}
 
-                  <div
-                    className={`relative max-w-[85%] rounded-2xl p-4 text-xs leading-relaxed space-y-2 select-text ${
-                      isUser
-                        ? "bg-emerald-500 text-background font-medium rounded-tr-sm shadow-md shadow-emerald-500/10"
-                        : "bg-secondary/60 border border-border text-foreground rounded-tl-sm shadow-sm"
-                    }`}
-                  >
-                    <CopyMessageButton text={m.content} isUser={isUser} />
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span className="text-[11px] font-semibold text-muted-foreground">
+                          MCSet AI
+                        </span>
+                        <CopyMessageButton text={m.content} />
+                      </div>
 
-                    {isUser ? (
-                      <p className="whitespace-pre-wrap select-text pr-8">{m.content}</p>
-                    ) : (
-                      <div className="pr-8 select-text">
+                      <div className="rounded-2xl rounded-tl-sm bg-card/70 border border-border/70 px-4 py-3 shadow-sm">
                         <MarkdownRenderer content={m.content} />
-                      </div>
-                    )}
 
-                    {/* Render inline tool calls if present */}
-                    {m.tool_calls && m.tool_calls.length > 0 && (
-                      <div className="pt-2.5 border-t border-border/40 space-y-2">
-                        <span className="text-[10px] uppercase font-mono tracking-wider text-emerald-400 font-bold flex items-center gap-1.5">
-                          <Wrench className="w-3.5 h-3.5" />
-                          Executing Tool Operation:
-                        </span>
-                        {m.tool_calls.map((tc) => (
-                          <div
-                            key={tc.id}
-                            className="p-2.5 rounded-lg bg-background/70 border border-emerald-500/20 text-[11px] font-mono space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[10px]">
-                                {tc.name}
-                              </span>
-                              <span className="text-[9px] text-muted-foreground opacity-60">ID: {tc.id.slice(0, 8)}</span>
-                            </div>
-                            <div className="text-[10px] text-muted-foreground flex flex-wrap gap-1.5 pt-0.5">
-                              {typeof tc.arguments === "object" && tc.arguments !== null ? (
-                                Object.entries(tc.arguments).map(([key, val]) => (
-                                  <span key={key} className="bg-secondary/70 border border-border/50 px-1.5 py-0.5 rounded flex items-center gap-1">
-                                    <span className="text-foreground/70">{key}:</span>
-                                    <span className="text-emerald-400 font-semibold">{JSON.stringify(val)}</span>
+                        {m.tool_calls && m.tool_calls.length > 0 && (
+                          <div className="mt-3 pt-2.5 border-t border-border/50 space-y-2">
+                            <span className="text-[10px] uppercase font-mono tracking-wider text-emerald-400 font-bold flex items-center gap-1.5">
+                              <Wrench className="w-3.5 h-3.5" />
+                              Tool Calls
+                            </span>
+                            {m.tool_calls.map((tc) => (
+                              <div
+                                key={tc.id}
+                                className="p-2.5 rounded-lg bg-background/70 border border-emerald-500/20 text-[11px] font-mono space-y-1"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[10px]">
+                                    {tc.name}
                                   </span>
-                                ))
-                              ) : (
-                                <span className="text-emerald-400">{JSON.stringify(tc.arguments)}</span>
-                              )}
-                            </div>
+                                  <span className="text-[9px] text-muted-foreground opacity-60">
+                                    {tc.id.slice(0, 8)}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-muted-foreground flex flex-wrap gap-1.5">
+                                  {typeof tc.arguments === "object" && tc.arguments !== null ? (
+                                    Object.entries(tc.arguments).map(([key, val]) => (
+                                      <span
+                                        key={key}
+                                        className="bg-secondary/70 border border-border/50 px-1.5 py-0.5 rounded flex items-center gap-1"
+                                      >
+                                        <span className="text-foreground/70">{key}:</span>
+                                        <span className="text-emerald-400 font-semibold">
+                                          {JSON.stringify(val)}
+                                        </span>
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-emerald-400">{JSON.stringify(tc.arguments)}</span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                        ))}
+                        )}
                       </div>
-                    )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
 
-            {isCurrentSessionLoading && (
-              <div className="flex gap-3 justify-start animate-in fade-in duration-200">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
-                  <Bot className="w-4 h-4" />
-                </div>
-                <div className="flex flex-col gap-2.5 max-w-2xl flex-1">
-                  {/* Dynamic Reasoning & Status Card */}
-                  <div className="px-3.5 py-2.5 rounded-xl bg-secondary/50 border border-border/70 flex items-center gap-2.5 text-xs text-muted-foreground shadow-sm">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
-                    <span className="font-medium text-foreground/85 leading-normal">
-                      {liveThought || (liveSteps.length > 0 ? "Executing operations & analyzing server..." : "Analyzing request & inspecting server context...")}
-                    </span>
-                  </div>
-
-                  {/* Active Tool Steps Pipeline */}
-                  {liveSteps.length > 0 && (
-                    <div className="bg-secondary/70 border border-emerald-500/30 rounded-xl p-3 shadow-md space-y-2">
-                      <div className="flex items-center justify-between border-b border-border/40 pb-2">
-                        <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5">
-                          <Wrench className="w-3.5 h-3.5 animate-spin" />
-                          AI Technician Running Tools ({liveSteps.filter((s) => s.status === "done").length}/{liveSteps.length})
-                        </span>
-                        <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                          <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
-                          Live Execution
-                        </span>
+              {/* Starter Suggestions Grid for Fresh Chats */}
+              {messages.length <= 1 && !isCurrentSessionLoading && (
+                <div className="pl-10 grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  {starterCards.map((card, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => handleSendMessage(card.prompt)}
+                      className="text-left p-3.5 rounded-xl bg-card/60 hover:bg-secondary/60 border border-border/70 hover:border-emerald-500/40 transition-all group"
+                    >
+                      <div className="flex items-center gap-2 text-xs font-semibold text-foreground group-hover:text-emerald-300 transition-colors">
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{card.title}</span>
                       </div>
-                      <div className="space-y-1.5 pt-0.5 max-h-56 overflow-y-auto pr-1">
-                        {liveSteps.map((step) => (
-                          <div
-                            key={step.id}
-                            className={`flex items-start gap-2 text-xs p-2 rounded-lg transition-all ${
-                              step.status === "running"
-                                ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-200"
-                                : step.status === "error"
-                                ? "bg-rose-500/10 border border-rose-500/20 text-rose-300"
-                                : "bg-card/40 border border-border/30 text-muted-foreground"
-                            }`}
-                          >
-                            <div className="mt-0.5 shrink-0">
-                              {step.status === "running" ? (
-                                <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
-                              ) : step.status === "error" ? (
-                                <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                              ) : (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-muted-foreground mt-1 leading-snug">
+                        {card.subtitle}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {isCurrentSessionLoading && (
+                <div className="flex items-start gap-3 animate-in fade-in duration-200">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <Bot className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col gap-2.5 flex-1 min-w-0">
+                    <div className="px-3.5 py-2.5 rounded-xl bg-card/70 border border-border/70 flex items-center gap-2.5 text-xs text-muted-foreground">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
+                      <span className="font-medium text-foreground/85 leading-normal">
+                        {liveThought ||
+                          (liveSteps.length > 0
+                            ? "Executing operations & analyzing server..."
+                            : "Analyzing request & inspecting server context...")}
+                      </span>
+                    </div>
+
+                    {liveSteps.length > 0 && (
+                      <div className="bg-card/80 border border-emerald-500/30 rounded-xl p-3 space-y-2">
+                        <div className="flex items-center justify-between border-b border-border/40 pb-2">
+                          <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5">
+                            <Wrench className="w-3.5 h-3.5 animate-spin" />
+                            Running Tools ({liveSteps.filter((s) => s.status === "done").length}/{liveSteps.length})
+                          </span>
+                          <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin text-emerald-400" />
+                            Live
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                          {liveSteps.map((step) => (
+                            <div
+                              key={step.id}
+                              className={`flex items-start gap-2 text-xs p-2 rounded-lg transition-all ${
+                                step.status === "running"
+                                  ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-200"
+                                  : step.status === "error"
+                                  ? "bg-rose-500/10 border border-rose-500/20 text-rose-300"
+                                  : "bg-secondary/40 border border-border/30 text-muted-foreground"
+                              }`}
+                            >
+                              <div className="mt-0.5 shrink-0">
+                                {step.status === "running" ? (
+                                  <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
+                                ) : step.status === "error" ? (
+                                  <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                )}
+                              </div>
+                              <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
                                 <span
                                   className={`font-medium text-[11px] ${
                                     step.status === "running" ? "text-emerald-300" : "text-foreground/85"
@@ -1112,49 +1213,101 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                                 )}
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Streaming Assistant Response Preview with Markdown & live typewriter effect */}
-                  {liveStreamingText && (
-                    <div className="p-4 rounded-2xl bg-secondary/50 border border-emerald-500/25 text-xs text-foreground space-y-2 shadow-md animate-in fade-in duration-150 select-text">
-                      <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 font-semibold border-b border-border/40 pb-1.5 select-none">
-                        <Bot className="w-3.5 h-3.5" />
-                        Technician Writing:
+                    {liveStreamingText && (
+                      <div className="p-4 rounded-2xl rounded-tl-sm bg-card/70 border border-emerald-500/30 text-[13px] text-foreground space-y-2 shadow-sm animate-in fade-in duration-150 select-text">
+                        <MarkdownRenderer content={liveStreamingText} />
+                        <span className="inline-block w-1.5 h-4 bg-emerald-400 animate-pulse align-middle" />
                       </div>
-                      <div className="prose prose-invert prose-xs max-w-none leading-relaxed break-words select-text">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {liveStreamingText}
-                        </ReactMarkdown>
-                        <span className="inline-block w-1.5 h-3.5 ml-1 bg-emerald-400 animate-pulse align-middle" />
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {error && (
-              <div className="p-3.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span className="leading-relaxed">{error}</span>
+              {error && (
+                <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span className="leading-relaxed">{error}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(error.includes("OpenRouter") || error.includes("Settings")) && (
+                      <button
+                        onClick={connectingOpenRouter ? handleCancelOpenRouter : handleConnectOpenRouter}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-background text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                      >
+                        {connectingOpenRouter ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            Cancel
+                          </>
+                        ) : (
+                          <>
+                            <ExternalLink className="w-3 h-3" />
+                            Connect OpenRouter
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {error.includes("Settings") && (
+                      <button
+                        onClick={onNavigateToSettings}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-[11px] font-semibold transition-colors"
+                      >
+                        Open Settings
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {error.includes("Settings") && (
-                  <button
-                    onClick={onNavigateToSettings}
-                    className="px-2.5 py-1 rounded bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-[11px] font-semibold shrink-0 transition-colors"
-                  >
-                    Open Settings
-                  </button>
-                )}
-              </div>
-            )}
+              )}
 
-            <div className="h-1" />
+              {aiConfig && !aiConfig.api_key && aiConfig.provider !== "ollama" && !error && (
+                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-foreground">
+                      Connect OpenRouter to start chatting
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Sign in with OpenRouter in one click — no manual API key required.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {connectingOpenRouter ? (
+                      <button
+                        type="button"
+                        onClick={handleCancelOpenRouter}
+                        className="px-3 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1.5"
+                      >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                        Waiting... (Cancel)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleConnectOpenRouter}
+                        className="px-3.5 py-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-background rounded-lg shadow-md shadow-emerald-500/20 flex items-center gap-1.5 transition-all"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Connect to OpenRouter
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onNavigateToSettings}
+                      className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      Other Providers
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="h-1" />
+            </div>
           </div>
 
           {/* Floating Scroll to Latest Button */}
@@ -1165,67 +1318,109 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 setIsUserScrolledUp(false);
                 scrollToBottom("smooth");
               }}
-              className="absolute bottom-20 right-8 bg-secondary/95 hover:bg-secondary text-foreground border border-border px-3 py-1.5 rounded-full shadow-xl text-xs flex items-center gap-1.5 transition-all z-20 animate-in fade-in select-none"
+              className="absolute bottom-28 right-8 bg-secondary/95 hover:bg-secondary text-foreground border border-border px-3 py-1.5 rounded-full shadow-xl text-xs flex items-center gap-1.5 transition-all z-20 animate-in fade-in select-none"
             >
               <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
               <span>Scroll to latest</span>
             </button>
           )}
 
-          {/* Quick Suggestion Chips */}
-          <div className="px-4 py-2 bg-secondary/20 border-t border-border/60 flex items-center gap-2 overflow-x-auto">
-            {quickPrompts.map((qp, i) => (
-              <button
-                key={i}
-                onClick={() => handleSendMessage(qp.prompt)}
-                disabled={isCurrentSessionLoading}
-                className="text-[11px] px-2.5 py-1 rounded-full bg-secondary hover:bg-secondary/80 border border-border text-muted-foreground hover:text-foreground shrink-0 transition-colors flex items-center gap-1.5"
-              >
-                <Sparkles className="w-3 h-3 text-emerald-400" />
-                {qp.title}
-              </button>
-            ))}
-          </div>
+          {/* Centered Modern Composer Area */}
+          <div className="px-4 sm:px-6 pb-4 pt-2 shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent relative">
+            <div className="max-w-3xl mx-auto relative">
+              {showQuickPrompts && (
+                <div className="absolute bottom-full left-0 right-0 mb-2 p-3 rounded-2xl bg-card border border-border shadow-2xl grid grid-cols-1 sm:grid-cols-3 gap-1.5 z-30 animate-in fade-in duration-150">
+                  {quickPrompts.map((qp, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={isCurrentSessionLoading}
+                      onClick={() => {
+                        setShowQuickPrompts(false);
+                        handleSendMessage(qp.prompt);
+                      }}
+                      className="text-left text-[11px] px-2.5 py-2 rounded-lg bg-secondary/50 hover:bg-emerald-500/15 hover:text-emerald-300 border border-border/60 hover:border-emerald-500/30 text-muted-foreground transition-colors flex items-center gap-1.5"
+                    >
+                      <Sparkles className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="truncate">{qp.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          {/* Chat Input */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSendMessage();
-            }}
-            className="p-3 bg-secondary/40 border-t border-border flex items-center gap-2"
-          >
-            <input
-              type="text"
-              placeholder={
-                activeServer
-                  ? `Ask about ${activeServer.name}, logs, mod recommendations, or commands...`
-                  : "Ask anything about Minecraft server administration..."
-              }
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={isCurrentSessionLoading}
-              className="flex-1 bg-secondary/80 border border-border rounded-lg px-3.5 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            />
-            {isCurrentSessionLoading ? (
-              <button
-                type="button"
-                onClick={handleStopAi}
-                className="px-4 py-2 text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded-lg shadow-md transition-all flex items-center gap-1.5 animate-pulse shrink-0"
-                title="Stop AI execution immediately"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendMessage();
+                }}
+                className="rounded-2xl bg-card border border-border focus-within:border-emerald-500/50 focus-within:ring-1 focus-within:ring-emerald-500/25 shadow-lg transition-all overflow-hidden"
               >
-                <Square className="w-3.5 h-3.5 fill-rose-300" /> Stop AI
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!input.trim()}
-                className="px-4 py-2 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-background rounded-lg shadow-md shadow-emerald-500/20 transition-all disabled:opacity-50 flex items-center gap-1.5 shrink-0"
-              >
-                <Send className="w-3.5 h-3.5" /> Send
-              </button>
-            )}
-          </form>
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  placeholder={
+                    activeServer
+                      ? `Message AI Technician about ${activeServer.name}...`
+                      : "Ask anything about Minecraft server setup, logs, or plugins..."
+                  }
+                  value={input}
+                  disabled={isCurrentSessionLoading}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    e.target.style.height = "auto";
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendMessage();
+                      if (textareaRef.current) textareaRef.current.style.height = "auto";
+                    }
+                  }}
+                  className="w-full bg-transparent px-4 pt-3.5 pb-2 text-[13px] text-foreground placeholder:text-muted-foreground/60 focus:outline-none resize-none max-h-[140px] leading-relaxed"
+                />
+
+                <div className="px-3 pb-2.5 pt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickPrompts(!showQuickPrompts)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border transition-colors ${
+                        showQuickPrompts
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                          : "bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border-border/70"
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3 text-emerald-400" />
+                      <span>Quick Prompts</span>
+                    </button>
+                    <span className="hidden sm:inline text-[10px] text-muted-foreground/60">
+                      Enter to send • Shift+Enter for new line
+                    </span>
+                  </div>
+
+                  {isCurrentSessionLoading ? (
+                    <button
+                      type="button"
+                      onClick={handleStopAi}
+                      className="px-3.5 py-1.5 text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded-xl transition-all flex items-center gap-1.5 animate-pulse shrink-0"
+                      title="Stop AI execution immediately"
+                    >
+                      <Square className="w-3 h-3 fill-rose-300" /> Stop
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      className="px-3.5 py-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-background rounded-xl shadow-sm shadow-emerald-500/20 transition-all disabled:opacity-40 flex items-center gap-1.5 shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" /> Send
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
         </div>
       </div>
     </div>

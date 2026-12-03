@@ -30,11 +30,12 @@ interface SidebarProps {
   activeServer: ServerProfile | null;
   setActiveServer: (server: ServerProfile | null) => void;
   serverStatus: ServerStatus | null;
-  onOpenCreateModal: () => void;
+  onOpenCreateModal: (category?: "standard" | "modpack") => void;
   onStartServer: () => void;
   onStopServer: () => void;
   isStartingOrStopping: boolean;
   isAiActive?: boolean;
+  onError?: (msg: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -49,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onStopServer,
   isStartingOrStopping,
   isAiActive = false,
+  onError,
 }) => {
   const isRunning = serverStatus?.state === "running";
   const isStarting = serverStatus?.state === "starting";
@@ -85,6 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (t.includes("paper")) return "bg-blue-500/15 text-blue-400 border-blue-500/30";
     if (t.includes("purpur")) return "bg-purple-500/15 text-purple-400 border-purple-500/30";
     if (t.includes("fabric")) return "bg-cyan-500/15 text-cyan-400 border-cyan-500/30";
+    if (t.includes("quilt")) return "bg-indigo-500/15 text-indigo-400 border-indigo-500/30";
     if (t.includes("forge")) return "bg-amber-500/15 text-amber-400 border-amber-500/30";
     if (t.includes("modpack") || t.includes("modrinth") || t.includes("curseforge"))
       return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
@@ -142,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Active Server
           </span>
           <button
-            onClick={onOpenCreateModal}
+            onClick={() => onOpenCreateModal("standard")}
             className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 transition-colors"
           >
             <PlusCircle className="w-3 h-3" /> New
@@ -151,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {servers.length === 0 ? (
           <button
-            onClick={onOpenCreateModal}
+            onClick={() => onOpenCreateModal("standard")}
             className="w-full text-left py-2 px-2.5 rounded-md border border-dashed border-border hover:border-emerald-500/50 hover:bg-emerald-500/5 text-xs text-muted-foreground transition-all flex items-center justify-center gap-2"
           >
             <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
@@ -286,7 +289,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={(e) => {
                       e.stopPropagation();
                       setIsDropdownOpen(false);
-                      onOpenCreateModal();
+                      onOpenCreateModal("standard");
                     }}
                     className="w-full py-1.5 px-2 rounded-lg hover:bg-emerald-500/10 text-emerald-400 text-xs font-medium flex items-center gap-2 transition-colors"
                   >
@@ -347,7 +350,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   try {
                     await api.openServerDirectory(activeServer.id);
                   } catch (err) {
-                    alert(`Failed to open folder: ${String(err)}`);
+                    if (onError) {
+                      onError(`Failed to open folder: ${String(err)}`);
+                    }
                   }
                 }}
                 className="p-1 text-muted-foreground hover:text-emerald-400 hover:bg-emerald-500/10 rounded transition-colors"

@@ -556,10 +556,18 @@ impl ServerLifecycleManager {
         }
     }
 
-    /// Restarts a running server
+    /// Restarts a running server cleanly by waiting for the old process and port to close
     pub fn restart_server(&self, app: AppHandle, profile: &ServerProfile) -> Result<()> {
         let _ = self.stop_server(&profile.id);
-        std::thread::sleep(Duration::from_millis(1500));
+        for _ in 0..24 {
+            std::thread::sleep(Duration::from_millis(500));
+            let still_tracked = self.processes.lock().unwrap().contains_key(&profile.id);
+            let port_free = std::net::TcpListener::bind(("0.0.0.0", profile.port)).is_ok()
+                || std::net::TcpListener::bind(("127.0.0.1", profile.port)).is_ok();
+            if !still_tracked && port_free {
+                break;
+            }
+        }
         self.start_server(app, profile)
     }
 

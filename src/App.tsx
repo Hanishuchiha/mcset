@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Server, AlertTriangle } from "lucide-react";
+import { Server, AlertTriangle, ArrowUpCircle, Loader2, X } from "lucide-react";
 import { Sidebar } from "./components/Sidebar";
 import { ServerList } from "./components/ServerList";
 import { ConsoleView } from "./components/ConsoleView";
@@ -13,8 +13,17 @@ import { FileManagerView } from "./components/FileManagerView";
 import { TunnelView } from "./components/TunnelView";
 import { AiAssistantView } from "./components/AiAssistantView";
 import { SettingsView } from "./components/SettingsView";
-import { CreateServerModal } from "./components/CreateServerModal";
-import { ServerProfile, ServerStatus } from "./types";
+import { CreateServerView } from "./components/CreateServerView";
+import { AppUpdateModal } from "./components/AppUpdateModal";
+import {
+  AppUpdateContext,
+  AppUpdateDownloadResult,
+  AppUpdateInfo,
+  AppUpdateInstallResult,
+  AppUpdateProgress,
+  ServerProfile,
+  ServerStatus,
+} from "./types";
 import { api } from "./lib/api";
 
 export const App: React.FC = () => {
@@ -22,9 +31,15 @@ export const App: React.FC = () => {
   const [servers, setServers] = useState<ServerProfile[]>([]);
   const [activeServer, setActiveServer] = useState<ServerProfile | null>(null);
   const activeServerRef = useRef<ServerProfile | null>(null);
-  const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [serverStatuses, setServerStatuses] = useState<Record<string, ServerStatus>>({});
+  const serverStatus = activeServer ? serverStatuses[activeServer.id] ?? null : null;
+  const [createCategory, setCreateCategory] = useState<"standard" | "modpack">("standard");
   const [isStartingOrStopping, setIsStartingOrStopping] = useState(false);
+
+  const openCreateView = (category: "standard" | "modpack" = "standard") => {
+    setCreateCategory(category);
+    setCurrentTab("create");
+  };
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [isAiActive, setIsAiActive] = useState(false);
 
@@ -36,6 +51,20 @@ export const App: React.FC = () => {
   }
   const [shutdownData, setShutdownData] = useState<ShutdownRequestData | null>(null);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
+
+  // GitHub Release Auto-Updater State
+  const [updateContext, setUpdateContext] = useState<AppUpdateContext | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [isBannerDismissed, setIsBannerDismissed] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<AppUpdateProgress | null>(null);
+  const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false);
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [downloadResult, setDownloadResult] = useState<AppUpdateDownloadResult | null>(null);
+  const [installResult, setInstallResult] = useState<AppUpdateInstallResult | null>(null);
+  const cancelRequestedRef = useRef(false);
 
   const handleSetActiveServer = (server: ServerProfile | null) => {
     activeServerRef.current = server;
@@ -52,10 +81,17 @@ export const App: React.FC = () => {
     }
   };
 
+  const lastServersJsonRef = useRef<string>("");
+
   const loadServers = async (selectId?: string) => {
     try {
       const list = await api.listServers();
-      setServers(list);
+      const serialized = JSON.stringify(list);
+      const changed = serialized !== lastServersJsonRef.current;
+      if (changed) {
+        lastServersJsonRef.current = serialized;
+        setServers(list);
+      }
 
       const savedId = (() => {
         try {
@@ -69,19 +105,23 @@ export const App: React.FC = () => {
       if (targetId) {
         const found = list.find((s) => s.id === targetId);
         if (found) {
-          activeServerRef.current = found;
-          setActiveServer(found);
+          if (changed || selectId || activeServerRef.current?.id !== found.id) {
+            activeServerRef.current = found;
+            setActiveServer(found);
+          }
           return;
         }
       }
 
       if (list.length > 0) {
-        activeServerRef.current = list[0];
-        setActiveServer(list[0]);
+        if (changed || activeServerRef.current?.id !== list[0].id) {
+          activeServerRef.current = list[0];
+          setActiveServer(list[0]);
+        }
         try {
           localStorage.setItem("mcset_active_server_id", list[0].id);
         } catch {}
-      } else {
+      } else if (activeServerRef.current !== null || changed) {
         activeServerRef.current = null;
         setActiveServer(null);
         try {
@@ -124,44 +164,72 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Poll status of active server
+  const handleProfileUpdated = (updated: ServerProfile) => {
+    setServers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    if (activeServerRef.current?.id === updated.id) {
+      activeServerRef.current = updated;
+      setActiveServer(updated);
+    }
+  };
+
+  // Poll statuses of all configured servers so ServerList and Sidebar stay in sync
   useEffect(() => {
-    if (!activeServer) {
-      setServerStatus(null);
+    if (servers.length === 0) {
+      setServerStatuses({});
       return;
     }
 
     let isMounted = true;
-    const fetchStatus = async () => {
+    const fetchAllStatuses = async () => {
       try {
-        const st = await api.getServerStatus(activeServer.id);
-        if (isMounted) setServerStatus(st);
-      } catch (err) {
+        const entries = await Promise.all(
+          servers.map(async (s) => {
+            try {
+              const st = await api.getServerStatus(s.id);
+              return [s.id, st] as const;
+            } catch {
+              return null;
+            }
+          })
+        );
+        if (!isMounted) return;
+        setServerStatuses((prev) => {
+          const next = { ...prev };
+          for (const item of entries) {
+            if (item) {
+              next[item[0]] = item[1];
+            }
+          }
+          return next;
+        });
+      } catch {
         // Ignored in poll
       }
     };
 
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 2000);
+    fetchAllStatuses();
+    const interval = setInterval(fetchAllStatuses, 2000);
     return () => {
       isMounted = false;
       clearInterval(interval);
     };
-  }, [activeServer?.id]);
+  }, [servers]);
 
   const handleStartServer = async (targetId?: string) => {
     const id = targetId || activeServer?.id;
     if (!id) return;
+    const target = servers.find((s) => s.id === id) || activeServer;
     setIsStartingOrStopping(true);
     setGlobalError(null);
     try {
       await api.startServer(id);
-      if (activeServer?.id === id) {
-        setServerStatus({
+      setServerStatuses((prev) => ({
+        ...prev,
+        [id]: {
           state: "starting",
-          port: activeServer.port,
-        });
-      }
+          port: target?.port || 25565,
+        },
+      }));
     } catch (err) {
       setGlobalError(`Start failed: ${String(err)}`);
     } finally {
@@ -172,21 +240,203 @@ export const App: React.FC = () => {
   const handleStopServer = async (targetId?: string) => {
     const id = targetId || activeServer?.id;
     if (!id) return;
+    const target = servers.find((s) => s.id === id) || activeServer;
     setIsStartingOrStopping(true);
     setGlobalError(null);
     try {
       await api.stopServer(id);
-      if (activeServer?.id === id) {
-        setServerStatus({
+      setServerStatuses((prev) => ({
+        ...prev,
+        [id]: {
           state: "stopping",
-          port: activeServer.port,
-        });
-      }
+          port: target?.port || 25565,
+        },
+      }));
     } catch (err) {
       setGlobalError(`Stop failed: ${String(err)}`);
     } finally {
       setIsStartingOrStopping(false);
     }
+  };
+
+  // Startup GitHub release check + download progress subscription
+  const handleCheckForUpdates = async (manual = false) => {
+    setIsCheckingUpdate(true);
+    if (manual) {
+      setUpdateError(null);
+    }
+    try {
+      const [ctx, info] = await Promise.all([
+        api.getAppUpdateContext().catch(() => null),
+        api.checkAppUpdate(),
+      ]);
+      if (ctx) setUpdateContext(ctx);
+      setUpdateInfo(info);
+
+      if (manual) {
+        setIsBannerDismissed(false);
+        if (info.update_available) {
+          try {
+            localStorage.removeItem("mcset_skipped_update_version");
+          } catch {}
+          setIsUpdateModalOpen(true);
+        }
+      } else if (info.update_available) {
+        try {
+          const skipped = localStorage.getItem("mcset_skipped_update_version");
+          if (skipped === info.latest_version) {
+            setIsBannerDismissed(true);
+          }
+        } catch {}
+      }
+      return info;
+    } catch (err) {
+      if (manual) {
+        setUpdateError(String(err));
+      }
+      return null;
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
+
+  useEffect(() => {
+    handleCheckForUpdates(false);
+
+    let unlistenProgress: (() => void) | undefined;
+    api
+      .listenAppUpdateProgress((prog) => {
+        setUpdateProgress(prog);
+      })
+      .then((fn) => {
+        unlistenProgress = fn;
+      });
+
+    return () => {
+      if (unlistenProgress) unlistenProgress();
+    };
+  }, []);
+
+  const liveActiveServersCount = Object.values(serverStatuses).filter(
+    (s) => s?.state === "running" || s?.state === "starting" || s?.state === "stopping"
+  ).length;
+  const effectiveActiveServersCount = Math.max(
+    liveActiveServersCount,
+    updateContext?.active_servers_count ?? 0
+  );
+  const effectiveActiveTunnelsCount = updateContext?.active_tunnels_count ?? 0;
+
+  const handleOpenUpdateModal = async () => {
+    setIsUpdateModalOpen(true);
+    try {
+      const ctx = await api.getAppUpdateContext();
+      setUpdateContext(ctx);
+    } catch {}
+  };
+
+  const handleInstallReady = async (stopActiveServers: boolean) => {
+    if (!updateInfo?.asset) return;
+    const stagedPath = downloadResult?.file_path || updateInfo.downloaded_path;
+    if (!stagedPath) return;
+
+    setIsInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      const pkgKind = downloadResult?.package_kind || updateInfo.asset.package_kind;
+      const expectedHash =
+        downloadResult?.computed_sha256 || updateInfo.asset.sha256_digest || null;
+      const res = await api.installAppUpdate(
+        stagedPath,
+        pkgKind,
+        expectedHash,
+        stopActiveServers
+      );
+      setInstallResult(res);
+    } catch (err) {
+      setUpdateError(String(err));
+    } finally {
+      setIsInstallingUpdate(false);
+    }
+  };
+
+  const handleDownloadAndInstall = async (stopActiveServers = false) => {
+    if (!updateInfo?.asset) return;
+    cancelRequestedRef.current = false;
+    setIsDownloadingUpdate(true);
+    setUpdateError(null);
+    setInstallResult(null);
+    setUpdateProgress({
+      version: updateInfo.latest_version,
+      step: "starting",
+      percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: updateInfo.asset.size_bytes || null,
+      message: `Starting download of ${updateInfo.asset.name}...`,
+    });
+
+    try {
+      const dl = await api.downloadAppUpdate(
+        updateInfo.latest_version,
+        updateInfo.asset
+      );
+      if (cancelRequestedRef.current) {
+        return;
+      }
+      setDownloadResult(dl);
+      setUpdateInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              downloaded_path: dl.file_path,
+              verified_sha256: dl.verified_sha256,
+            }
+          : prev
+      );
+
+      // Refresh live backend server/tunnel counts before deciding whether to auto-install
+      const freshCtx = await api.getAppUpdateContext().catch(() => null);
+      if (freshCtx) setUpdateContext(freshCtx);
+
+      const runningCount =
+        Math.max(liveActiveServersCount, freshCtx?.active_servers_count ?? 0) +
+        (freshCtx?.active_tunnels_count ?? 0);
+
+      if (runningCount === 0 || stopActiveServers) {
+        setIsDownloadingUpdate(false);
+        setIsInstallingUpdate(true);
+        const installRes = await api.installAppUpdate(
+          dl.file_path,
+          dl.package_kind,
+          dl.computed_sha256 || updateInfo.asset.sha256_digest || null,
+          stopActiveServers
+        );
+        setInstallResult(installRes);
+      }
+    } catch (err) {
+      if (!cancelRequestedRef.current) {
+        setUpdateError(String(err));
+      }
+    } finally {
+      setIsDownloadingUpdate(false);
+      setIsInstallingUpdate(false);
+    }
+  };
+
+  const handleCancelDownload = async () => {
+    cancelRequestedRef.current = true;
+    try {
+      await api.cancelAppUpdate();
+    } catch {}
+    setIsDownloadingUpdate(false);
+    setUpdateProgress(null);
+  };
+
+  const handleSkipVersion = (version: string) => {
+    try {
+      localStorage.setItem("mcset_skipped_update_version", version);
+    } catch {}
+    setIsBannerDismissed(true);
+    setIsUpdateModalOpen(false);
   };
 
   const handleRestartServer = async () => {
@@ -211,14 +461,63 @@ export const App: React.FC = () => {
         activeServer={activeServer}
         setActiveServer={handleSetActiveServer}
         serverStatus={serverStatus}
-        onOpenCreateModal={() => setCreateModalOpen(true)}
+        onOpenCreateModal={(cat) => openCreateView(cat || "standard")}
         onStartServer={() => handleStartServer()}
         onStopServer={() => handleStopServer()}
         isStartingOrStopping={isStartingOrStopping}
         isAiActive={isAiActive}
+        onError={setGlobalError}
       />
 
       <main className="flex-1 flex flex-col h-full overflow-hidden">
+        {updateInfo?.update_available && !isBannerDismissed && (
+          <div className="px-5 pt-2.5 pb-1.5 flex items-center justify-end bg-background/80 border-b border-border/50 shrink-0">
+            <div className="inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-500/40 shadow-sm shadow-emerald-500/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={handleOpenUpdateModal}
+                className="px-3 py-1 text-xs font-semibold text-emerald-300 hover:text-emerald-200 hover:bg-emerald-500/15 transition-colors flex items-center gap-2"
+                title={`Click to download and install MCSet ${updateInfo.latest_version}`}
+              >
+                {isDownloadingUpdate ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                    <span>
+                      Downloading {updateInfo.latest_version}
+                      {updateProgress ? ` · ${updateProgress.percent}%` : "..."}
+                    </span>
+                  </>
+                ) : downloadResult || updateInfo.downloaded_path ? (
+                  <>
+                    <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Install Update ({updateInfo.latest_version})</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                    </span>
+                    <ArrowUpCircle className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Update Available · {updateInfo.latest_version}</span>
+                  </>
+                )}
+              </button>
+              {!isDownloadingUpdate && !isInstallingUpdate && (
+                <button
+                  type="button"
+                  onClick={() => setIsBannerDismissed(true)}
+                  aria-label="Dismiss update notification"
+                  title="Dismiss for now"
+                  className="px-2 py-1 text-emerald-400/75 hover:text-emerald-200 hover:bg-emerald-500/15 border-l border-emerald-500/25 transition-colors"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {globalError && (
           <div className="bg-rose-500/20 border-b border-rose-500/30 text-rose-300 text-xs px-6 py-2.5 flex items-center justify-between">
             <span>{globalError}</span>
@@ -239,12 +538,13 @@ export const App: React.FC = () => {
               handleSetActiveServer(s);
               setCurrentTab("console");
             }}
-            onOpenCreateModal={() => setCreateModalOpen(true)}
+            onOpenCreateModal={(cat) => openCreateView(cat || "standard")}
             onServerDeleted={(id) => {
               if (activeServerRef.current?.id === id) handleSetActiveServer(null);
               loadServers();
             }}
-            activeStatus={serverStatus}
+            onProfileUpdated={handleProfileUpdated}
+            serverStatuses={serverStatuses}
             onStartServer={(id) => handleStartServer(id)}
             onStopServer={(id) => handleStopServer(id)}
           />
@@ -257,6 +557,7 @@ export const App: React.FC = () => {
             onStart={() => handleStartServer()}
             onStop={() => handleStopServer()}
             onRestart={handleRestartServer}
+            onProfileUpdated={handleProfileUpdated}
           />
         )}
 
@@ -319,13 +620,24 @@ export const App: React.FC = () => {
                 Go to Servers
               </button>
               <button
-                onClick={() => setCreateModalOpen(true)}
+                onClick={() => openCreateView("standard")}
                 className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-background text-xs font-bold rounded-lg shadow-sm transition-colors"
               >
                 Create Server
               </button>
             </div>
           </div>
+        )}
+
+        {currentTab === "create" && (
+          <CreateServerView
+            initialCategory={createCategory}
+            onCancel={() => setCurrentTab("servers")}
+            onServerCreated={(newServer) => {
+              loadServers(newServer.id);
+              setCurrentTab("console");
+            }}
+          />
         )}
 
         {/* Persistent background AI Assistant view: never unmounted so tab switches never kill in-flight AI tools */}
@@ -338,19 +650,40 @@ export const App: React.FC = () => {
           />
         </div>
 
-        {currentTab === "settings" && <SettingsView />}
+        {currentTab === "settings" && (
+          <SettingsView
+            updateInfo={updateInfo}
+            updateContext={updateContext}
+            isCheckingUpdate={isCheckingUpdate}
+            updateError={updateError}
+            onCheckForUpdates={() => handleCheckForUpdates(true)}
+            onOpenUpdateModal={handleOpenUpdateModal}
+          />
+        )}
       </main>
 
-      {createModalOpen && (
-        <CreateServerModal
-          isOpen={createModalOpen}
-          onClose={() => setCreateModalOpen(false)}
-          onServerCreated={(newServer) => {
-            loadServers(newServer.id);
-            setCurrentTab("console");
-          }}
-        />
-      )}
+      {/* GitHub Release In-App Updater Modal */}
+      <AppUpdateModal
+        isOpen={isUpdateModalOpen}
+        updateInfo={updateInfo}
+        progress={updateProgress}
+        isDownloading={isDownloadingUpdate}
+        isInstalling={isInstallingUpdate}
+        activeServersCount={effectiveActiveServersCount}
+        activeTunnelsCount={effectiveActiveTunnelsCount}
+        error={updateError}
+        downloadResult={downloadResult}
+        installResult={installResult}
+        onClose={() => {
+          if (!isDownloadingUpdate && !isInstallingUpdate) {
+            setIsUpdateModalOpen(false);
+          }
+        }}
+        onDownloadAndInstall={handleDownloadAndInstall}
+        onCancelDownload={handleCancelDownload}
+        onInstallReady={handleInstallReady}
+        onSkipVersion={handleSkipVersion}
+      />
       {/* Active Server / Tunnel Shutdown Confirmation Modal */}
       {shutdownData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200">

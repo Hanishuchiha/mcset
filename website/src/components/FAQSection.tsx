@@ -19,7 +19,7 @@ export const FAQSection: React.FC = () => {
     },
     {
       q: 'How does Zero-Port-Forwarding work?',
-      a: 'MCSet integrates the Portal tunneling client (v2.6.4). It establishes an outbound TCP connection to a relay, eliminating the need to log into your router or configure NAT/port forwarding. Remote players connect through the relay address, which keeps your personal IP address private.',
+      a: 'MCSet integrates the Portal tunneling client (v2.8.0). It establishes an outbound TCP connection to a relay, eliminating the need to log into your router or configure NAT/port forwarding. Remote players connect through the relay address, which keeps your personal IP address private.',
     },
     {
       q: 'Which operating systems and architectures are supported in v0.1.0?',

@@ -640,6 +640,9 @@ export const PlayerManagerView: React.FC<PlayerManagerViewProps> = ({
                         src={`https://minotar.net/avatar/${p.name}/32.png`}
                         alt={p.name}
                         className="w-8 h-8 rounded-lg bg-secondary shrink-0 border border-border/80"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = "https://minotar.net/avatar/MHF_Steve/32.png";
+                        }}
                       />
                       <div>
                         <span className="text-xs font-bold text-foreground">{p.name}</span>
@@ -713,6 +716,9 @@ export const PlayerManagerView: React.FC<PlayerManagerViewProps> = ({
                         src={`https://minotar.net/avatar/${p.name}/32.png`}
                         alt={p.name}
                         className="w-8 h-8 rounded-lg bg-secondary shrink-0 border border-border/80"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = "https://minotar.net/avatar/MHF_Steve/32.png";
+                        }}
                       />
                       <div>
                         <div className="flex items-center gap-2">
@@ -789,6 +795,9 @@ export const PlayerManagerView: React.FC<PlayerManagerViewProps> = ({
                         src={`https://minotar.net/avatar/${p.name}/32.png`}
                         alt={p.name}
                         className="w-8 h-8 rounded-lg bg-secondary shrink-0 border border-border/80"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = "https://minotar.net/avatar/MHF_Steve/32.png";
+                        }}
                       />
                       <div>
                         <div className="flex items-center gap-2">

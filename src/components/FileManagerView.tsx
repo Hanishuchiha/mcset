@@ -133,6 +133,7 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({ server }) => {
       title: `Delete ${isDir ? "Folder" : "File"}?`,
       message: `Are you sure you want to permanently delete '${name}'? This action cannot be undone.`,
       onConfirm: async () => {
+        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         try {
           await api.deleteServerPath(server.id, relPath);
           notifySuccess(`Deleted '${name}'`);

@@ -19,11 +19,34 @@ window.__TAURI_INTERNALS__ = {
         return [];
       case "get_ai_config":
         return {
-          provider: "openai",
+          provider: "openrouter",
           api_key: "",
-          model: "gpt-4o-mini",
-          base_url: "",
+          model: "google/gemma-4-31b-it:free",
+          base_url: "https://openrouter.ai/api/v1",
         };
+      case "get_openrouter_free_models":
+        return [
+          { id: "google/gemma-4-31b-it:free", name: "Google: Gemma 4 31B (free)", context_length: 262144 },
+          { id: "google/gemma-4-26b-a4b-it:free", name: "Google: Gemma 4 26B A4B (free)", context_length: 262144 },
+          { id: "nvidia/nemotron-3.5-lightning:free", name: "NVIDIA: Nemotron 3.5 Lightning (free)", context_length: 1000000 },
+          { id: "openrouter/free", name: "Free Models Router", context_length: 200000 },
+        ];
+      case "get_world_info":
+        return {
+          level_name: "world",
+          level_seed: null,
+          total_size_mb: 12.5,
+          overworld_size_mb: 8.2,
+          nether_size_mb: 2.3,
+          end_size_mb: 2.0,
+          nether_exists: true,
+          end_exists: true,
+          is_server_running: false,
+        };
+      case "plugin:event|listen":
+        return 0;
+      case "plugin:event|unlisten":
+        return null;
       case "read_raw_config":
         return "# Minecraft server properties\n";
       case "get_minecraft_versions":
@@ -87,9 +110,43 @@ window.__TAURI_INTERNALS__ = {
         };
       case "get_modpack_versions":
         return [];
+      case "get_mcp_tools":
+        return Array.from({ length: 39 }, (_, i) => ({
+          name: `tool_${i + 1}`,
+          description: "Mock MCP tool",
+        }));
+      case "get_app_update_context":
+        return {
+          current_version: "v0.1.0",
+          install_kind: "windows_portable",
+          install_kind_label: "Portable Executable",
+          active_servers_count: 0,
+          active_tunnels_count: 0,
+        };
+      case "check_app_update":
+        return {
+          current_version: "v0.1.0",
+          latest_version: "v0.1.0",
+          release_name: "MCSet v0.1.0",
+          release_notes: "",
+          release_url: "https://github.com/Hanishuchiha/mcset/releases",
+          published_at: null,
+          update_available: false,
+          install_kind: "windows_portable",
+          install_kind_label: "Portable Executable",
+          asset: null,
+          downloaded_path: null,
+          verified_sha256: false,
+          status_note: "MCSet is up to date.",
+        };
       default:
         return null;
     }
   },
   transformCallback: () => 0,
+};
+
+// Mock window tauri event internals for listener cleanup in tests
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+  unregisterListener: () => {},
 };

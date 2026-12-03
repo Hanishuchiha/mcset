@@ -9,21 +9,31 @@ import {
   FolderOpen,
   Share2,
   Layers,
+  Sliders,
+  AlertCircle,
 } from "lucide-react";
 import { ServerProfile, ServerStatus } from "../types";
 import { api } from "../lib/api";
 import { ShareServerModal } from "./ShareServerModal";
+import { EditServerModal } from "./EditServerModal";
 
 interface ServerListProps {
   servers: ServerProfile[];
   activeServer: ServerProfile | null;
   onSelectServer: (server: ServerProfile) => void;
-  onOpenCreateModal: () => void;
+  onOpenCreateModal: (category?: "standard" | "modpack") => void;
   onServerDeleted: (serverId: string) => void;
-  activeStatus: ServerStatus | null;
+  onProfileUpdated: (updated: ServerProfile) => void;
+  serverStatuses: Record<string, ServerStatus>;
   onStartServer: (serverId: string) => void;
   onStopServer: (serverId: string) => void;
 }
+
+const formatRam = (mb: number) => {
+  if (mb < 1024) return `${mb} MB`;
+  const gb = mb / 1024;
+  return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
+};
 
 export const ServerList: React.FC<ServerListProps> = ({
   servers,
@@ -31,15 +41,18 @@ export const ServerList: React.FC<ServerListProps> = ({
   onSelectServer,
   onOpenCreateModal,
   onServerDeleted,
-  activeStatus,
+  onProfileUpdated,
+  serverStatuses,
   onStartServer,
   onStopServer,
 }) => {
   const [search, setSearch] = useState("");
   const [deleteModalServer, setDeleteModalServer] = useState<ServerProfile | null>(null);
   const [shareModalServer, setShareModalServer] = useState<ServerProfile | null>(null);
+  const [editModalServer, setEditModalServer] = useState<ServerProfile | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const filteredServers = servers.filter((s) =>
     s.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -55,7 +68,7 @@ export const ServerList: React.FC<ServerListProps> = ({
       onServerDeleted(deleteModalServer.id);
       setDeleteModalServer(null);
     } catch (err) {
-      alert(`Failed to delete server: ${String(err)}`);
+      setErrorMsg(`Failed to delete server: ${String(err)}`);
     } finally {
       setDeleting(false);
     }
@@ -66,7 +79,14 @@ export const ServerList: React.FC<ServerListProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between bg-card border border-border p-4 rounded-xl shadow-sm">
         <div>
-          <h2 className="text-lg font-bold text-foreground">Minecraft Servers</h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-foreground">Minecraft Servers</h2>
+            {servers.length > 0 && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-secondary border border-border text-muted-foreground font-mono">
+                {servers.length} {servers.length === 1 ? "Server" : "Servers"}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-muted-foreground mt-0.5">
             Manage your local Minecraft servers, view live status, and configure environments
           </p>
@@ -85,13 +105,26 @@ export const ServerList: React.FC<ServerListProps> = ({
           </div>
 
           <button
-            onClick={onOpenCreateModal}
+            onClick={() => onOpenCreateModal("standard")}
             className="px-4 py-2 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-background rounded-lg shadow-md shadow-emerald-500/20 transition-all flex items-center gap-1.5"
           >
             <PlusCircle className="w-4 h-4" /> Create Server
           </button>
         </div>
       </div>
+
+      {/* Error Notice */}
+      {errorMsg && (
+        <div className="p-3 bg-rose-500/15 border border-rose-500/30 rounded-xl text-xs text-rose-300 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button onClick={() => setErrorMsg(null)} className="text-rose-400 hover:text-rose-200 font-bold">
+            &times;
+          </button>
+        </div>
+      )}
 
       {/* Grid of Servers */}
       <div className="flex-1 overflow-y-auto">
@@ -109,7 +142,7 @@ export const ServerList: React.FC<ServerListProps> = ({
 
             <div className="grid grid-cols-2 gap-3 w-full">
               <div
-                onClick={onOpenCreateModal}
+                onClick={() => onOpenCreateModal("standard")}
                 className="p-4 bg-card hover:bg-card/80 border border-border hover:border-emerald-500/40 rounded-xl cursor-pointer transition-all space-y-2 group"
               >
                 <div className="p-2 w-fit rounded-lg bg-emerald-500/20 text-emerald-400 group-hover:scale-105 transition-transform">
@@ -122,7 +155,7 @@ export const ServerList: React.FC<ServerListProps> = ({
               </div>
 
               <div
-                onClick={onOpenCreateModal}
+                onClick={() => onOpenCreateModal("modpack")}
                 className="p-4 bg-card hover:bg-card/80 border border-border hover:border-emerald-500/40 rounded-xl cursor-pointer transition-all space-y-2 group"
               >
                 <div className="p-2 w-fit rounded-lg bg-emerald-500/20 text-emerald-400 group-hover:scale-105 transition-transform">
@@ -130,7 +163,7 @@ export const ServerList: React.FC<ServerListProps> = ({
                 </div>
                 <h4 className="text-xs font-bold text-foreground">Modpack Installer</h4>
                 <p className="text-[11px] text-muted-foreground">
-                  1-Click automated installation from Modrinth &amp; CurseForge.
+                  1-Click automated installation from Modrinth (.mrpack &amp; local archives).
                 </p>
               </div>
             </div>
@@ -143,18 +176,20 @@ export const ServerList: React.FC<ServerListProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredServers.map((server) => {
               const isActive = activeServer?.id === server.id;
-              const isRunning = isActive && activeStatus?.state === "running";
-              const isStarting = isActive && activeStatus?.state === "starting";
-              const isCrashed = isActive && activeStatus?.state === "crashed";
+              const status = serverStatuses[server.id];
+              const isRunning = status?.state === "running";
+              const isStarting = status?.state === "starting";
+              const isStopping = status?.state === "stopping";
+              const isCrashed = status?.state === "crashed";
 
               return (
                 <div
                   key={server.id}
                   onClick={() => onSelectServer(server)}
-                  className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                  className={`p-5 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between ${
                     isActive
                       ? "bg-card border-emerald-500/60 shadow-lg shadow-emerald-500/5 ring-1 ring-emerald-500/50"
-                      : "bg-card border-border hover:border-border/80 hover:bg-card/80"
+                      : "bg-card border-border hover:border-emerald-500/35 hover:bg-card/90 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/20"
                   }`}
                 >
                   <div className="space-y-3">
@@ -185,6 +220,8 @@ export const ServerList: React.FC<ServerListProps> = ({
                             ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
                             : isStarting
                             ? "bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse"
+                            : isStopping
+                            ? "bg-orange-500/20 text-orange-400 border border-orange-500/30 animate-pulse"
                             : isCrashed
                             ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
                             : "bg-secondary text-muted-foreground border border-border"
@@ -196,12 +233,14 @@ export const ServerList: React.FC<ServerListProps> = ({
                               ? "bg-emerald-400"
                               : isStarting
                               ? "bg-amber-400"
+                              : isStopping
+                              ? "bg-orange-400"
                               : isCrashed
                               ? "bg-rose-400"
                               : "bg-muted-foreground"
                           }`}
                         />
-                        {isActive ? activeStatus?.state || "Stopped" : "Idle"}
+                        {status?.state || "Stopped"}
                       </span>
                     </div>
 
@@ -215,7 +254,7 @@ export const ServerList: React.FC<ServerListProps> = ({
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">Allocated RAM:</span>
                         <span className="text-foreground font-mono">
-                          {server.min_ram_mb / 1024}G - {server.max_ram_mb / 1024}G
+                          {formatRam(server.min_ram_mb)} - {formatRam(server.max_ram_mb)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-xs truncate">
@@ -255,13 +294,21 @@ export const ServerList: React.FC<ServerListProps> = ({
                           try {
                             await api.openServerDirectory(server.id);
                           } catch (err) {
-                            alert(`Failed to open folder: ${String(err)}`);
+                            setErrorMsg(`Failed to open folder: ${String(err)}`);
                           }
                         }}
                         className="p-1.5 text-muted-foreground hover:text-emerald-400 hover:bg-emerald-500/10 rounded-lg transition-colors"
                         title="Open Server Directory in File Explorer"
                       >
                         <FolderOpen className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        onClick={() => setEditModalServer(server)}
+                        className="p-1.5 text-muted-foreground hover:text-emerald-400 hover:bg-emerald-500/10 rounded-lg transition-colors"
+                        title="Edit RAM, Port, Java & JVM Flags"
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
                       </button>
 
                       <button
@@ -351,9 +398,22 @@ export const ServerList: React.FC<ServerListProps> = ({
       {shareModalServer && (
         <ShareServerModal
           server={shareModalServer}
-          serverStatus={shareModalServer.id === activeServer?.id ? activeStatus : null}
+          serverStatus={serverStatuses[shareModalServer.id] ?? null}
           isOpen={!!shareModalServer}
           onClose={() => setShareModalServer(null)}
+        />
+      )}
+
+      {editModalServer && (
+        <EditServerModal
+          server={editModalServer}
+          isOpen={!!editModalServer}
+          isRunning={
+            serverStatuses[editModalServer.id]?.state === "running" ||
+            serverStatuses[editModalServer.id]?.state === "starting"
+          }
+          onClose={() => setEditModalServer(null)}
+          onSaved={(updated) => onProfileUpdated(updated)}
         />
       )}
     </div>

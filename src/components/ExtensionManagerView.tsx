@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Upload,
+  ExternalLink,
 } from "lucide-react";
 import { ExtensionItem, ModrinthProjectHit, ServerProfile } from "../types";
 import { api } from "../lib/api";
@@ -65,7 +66,9 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
   const isModServer =
     server.server_type === "fabric" ||
     server.server_type === "forge" ||
-    server.server_type === "neoforge";
+    server.server_type === "neoforge" ||
+    server.server_type === "quilt";
+  const isVanillaServer = server.server_type === "vanilla";
   const extensionTypeLabel = isModServer ? "Mods" : "Plugins";
 
   const loadInstalled = async () => {
@@ -321,6 +324,15 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
       </div>
 
       {/* Notifications */}
+      {isVanillaServer && (
+        <div className="p-3 rounded-lg text-xs flex items-center gap-2 border bg-amber-500/10 border-amber-500/30 text-amber-300">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>
+            <strong>Vanilla Server:</strong> Official Mojang Vanilla jars do not load Bukkit plugins or Fabric/Forge mods. Create a <strong>Paper</strong> server for plugins or <strong>Fabric / NeoForge / Forge / Quilt</strong> for mods.
+          </span>
+        </div>
+      )}
+
       {notification && (
         <div
           className={`p-3 rounded-lg text-xs flex items-center gap-2 border animate-in fade-in ${
@@ -608,22 +620,36 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
                     </div>
 
                     <div className="flex flex-col items-end gap-2 shrink-0">
-                      <button
-                        onClick={() => handleInstallProject(proj)}
-                        disabled={isInstalling}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all shadow-sm ${
-                          isAlreadyInstalled
-                            ? "bg-secondary text-foreground hover:bg-secondary/80 border border-border"
-                            : "bg-emerald-500 hover:bg-emerald-400 text-background shadow-emerald-500/20"
-                        }`}
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {isInstalling
-                          ? "Verifying & Installing..."
-                          : isAlreadyInstalled
-                          ? "Reinstall"
-                          : "Install"}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            api.openBrowserUrl(
+                              `https://modrinth.com/${isModServer ? "mod" : "plugin"}/${proj.slug}`
+                            )
+                          }
+                          className="p-1.5 text-muted-foreground hover:text-foreground bg-secondary/70 hover:bg-secondary border border-border rounded-lg transition-colors"
+                          title="View on Modrinth"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleInstallProject(proj)}
+                          disabled={isInstalling}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all shadow-sm ${
+                            isAlreadyInstalled
+                              ? "bg-secondary text-foreground hover:bg-secondary/80 border border-border"
+                              : "bg-emerald-500 hover:bg-emerald-400 text-background shadow-emerald-500/20"
+                          }`}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          {isInstalling
+                            ? "Verifying & Installing..."
+                            : isAlreadyInstalled
+                            ? "Reinstall"
+                            : "Install"}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );

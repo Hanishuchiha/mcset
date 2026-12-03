@@ -19,6 +19,7 @@ import {
   ModrinthSearchResponse,
   ModrinthVersion,
   NetworkAddresses,
+  OpenRouterFreeModel,
   OperationRecord,
   PendingCommandApproval,
   PortalServerStatus,
@@ -31,6 +32,13 @@ import {
   FileEntry,
   ServerPlayerData,
   WorldDetails,
+  AppUpdateAsset,
+  AppUpdateContext,
+  AppUpdateDownloadResult,
+  AppUpdateInfo,
+  AppUpdateInstallResult,
+  AppUpdateProgress,
+  UpdatePackageKind,
 } from "../types";
 
 export const api = {
@@ -487,6 +495,64 @@ export const api = {
 
   confirmAppShutdown: async (): Promise<boolean> => {
     return invoke("confirm_app_shutdown");
+  },
+
+  connectOpenRouterOAuth: async (): Promise<AiProviderConfig> => {
+    return invoke("connect_openrouter_oauth");
+  },
+
+  cancelOpenRouterOAuth: async (): Promise<boolean> => {
+    return invoke("cancel_openrouter_oauth");
+  },
+
+  getOpenRouterFreeModels: async (): Promise<OpenRouterFreeModel[]> => {
+    return invoke("get_openrouter_free_models");
+  },
+
+  listenAiConfigChanged: async (callback: (config: AiProviderConfig) => void) => {
+    return listen<AiProviderConfig>("ai-config-changed", (event) => {
+      callback(event.payload);
+    });
+  },
+
+  // In-App GitHub Release Self-Updater
+  getAppUpdateContext: async (): Promise<AppUpdateContext> => {
+    return invoke("get_app_update_context");
+  },
+
+  checkAppUpdate: async (): Promise<AppUpdateInfo> => {
+    return invoke("check_app_update");
+  },
+
+  downloadAppUpdate: async (
+    version: string,
+    asset: AppUpdateAsset
+  ): Promise<AppUpdateDownloadResult> => {
+    return invoke("download_app_update", { version, asset });
+  },
+
+  cancelAppUpdate: async (): Promise<void> => {
+    return invoke("cancel_app_update");
+  },
+
+  installAppUpdate: async (
+    stagedPath: string,
+    packageKind: UpdatePackageKind,
+    expectedSha256: string | null | undefined,
+    stopActiveServers: boolean
+  ): Promise<AppUpdateInstallResult> => {
+    return invoke("install_app_update", {
+      stagedPath,
+      packageKind,
+      expectedSha256: expectedSha256 || null,
+      stopActiveServers,
+    });
+  },
+
+  listenAppUpdateProgress: async (callback: (progress: AppUpdateProgress) => void) => {
+    return listen<AppUpdateProgress>("app-update-progress", (event) => {
+      callback(event.payload);
+    });
   },
 };
 

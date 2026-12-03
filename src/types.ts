@@ -213,6 +213,12 @@ export interface AiProviderConfig {
   base_url?: string | null;
 }
 
+export interface OpenRouterFreeModel {
+  id: string;
+  name: string;
+  context_length: number;
+}
+
 export interface McpToolCall {
   id: string;
   name: string;
@@ -448,4 +454,81 @@ export interface FileEntry {
   size_bytes: number;
   modified_ms: number;
   extension?: string | null;
+}
+
+export type AppInstallKind =
+  | "windows_installer"
+  | "windows_portable"
+  | "macos_bundle"
+  | "linux_appimage"
+  | "linux_package";
+
+export type UpdatePackageKind =
+  | "windows_setup_exe"
+  | "windows_msi"
+  | "windows_portable_exe"
+  | "macos_dmg"
+  | "macos_app_archive"
+  | "linux_appimage"
+  | "linux_deb"
+  | "linux_rpm";
+
+export interface AppUpdateContext {
+  current_version: string;
+  install_kind: AppInstallKind;
+  install_kind_label: string;
+  active_servers_count: number;
+  active_tunnels_count: number;
+}
+
+export interface AppUpdateAsset {
+  name: string;
+  download_url: string;
+  size_bytes: number;
+  package_kind: UpdatePackageKind;
+  package_label: string;
+  sha256_digest?: string | null;
+  checksum_url?: string | null;
+}
+
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at?: string | null;
+  update_available: boolean;
+  install_kind: AppInstallKind;
+  install_kind_label: string;
+  asset?: AppUpdateAsset | null;
+  downloaded_path?: string | null;
+  verified_sha256: boolean;
+  status_note?: string | null;
+}
+
+export interface AppUpdateProgress {
+  version: string;
+  step: string;
+  percent: number;
+  downloaded_bytes: number;
+  total_bytes?: number | null;
+  message: string;
+}
+
+export interface AppUpdateDownloadResult {
+  version: string;
+  file_path: string;
+  size_bytes: number;
+  verified_sha256: boolean;
+  computed_sha256: string;
+  package_kind: UpdatePackageKind;
+}
+
+export interface AppUpdateInstallResult {
+  launched: boolean;
+  will_exit_app: boolean;
+  action: string;
+  message: string;
+  staged_path: string;
 }

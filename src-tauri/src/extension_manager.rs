@@ -200,7 +200,9 @@ impl ExtensionManager {
             .build()?;
 
         let project_type = match server_type {
-            ServerType::Fabric | ServerType::Forge | ServerType::NeoForge => "mod",
+            ServerType::Fabric | ServerType::Forge | ServerType::NeoForge | ServerType::Quilt => {
+                "mod"
+            }
             _ => "plugin",
         };
 
@@ -208,6 +210,7 @@ impl ExtensionManager {
             ServerType::Fabric => "fabric",
             ServerType::Forge => "forge",
             ServerType::NeoForge => "neoforge",
+            ServerType::Quilt => "quilt",
             ServerType::Paper => "paper",
             ServerType::Purpur => "purpur",
             ServerType::Spigot => "spigot",
@@ -292,6 +295,7 @@ impl ExtensionManager {
             ServerType::Fabric => "fabric",
             ServerType::Forge => "forge",
             ServerType::NeoForge => "neoforge",
+            ServerType::Quilt => "quilt",
             ServerType::Paper => "paper",
             ServerType::Purpur => "purpur",
             ServerType::Spigot => "spigot",
