@@ -1,33 +1,78 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark scroll-smooth">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
-    <link rel="icon" type="image/png" href="./icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#030712" />
+
+    <title>MCSet — Stop Paying Monthly Fees to Host a Minecraft Server</title>
+    <meta
+      name="description"
+      content="Free local Minecraft server hosting desktop app built in Rust + Tauri v2. Run Paper, Purpur, Fabric, NeoForge & 1-click Modrinth modpacks with Portal tunneling (zero port forwarding) and a free OpenRouter AI Technician."
+    />
+    <meta
+      name="keywords"
+      content="Minecraft server manager, free Minecraft hosting, local Minecraft server, Portal tunnel, zero port forwarding, Modrinth modpack server, PaperMC, Purpur, Fabric, NeoForge, Tauri, AI Technician"
+    />
     <link rel="canonical" href="https://hanishuchiha.github.io/mcset/" />
 
-    <title>MCSet — Modern Desktop Minecraft Server Manager</title>
-    <meta name="description" content="A lightweight, high-performance Minecraft server manager built with Tauri 2 and Rust. One-click setup for Paper, Fabric, Purpur, Forge, NeoForge, and Vanilla with automatic Java provisioning and Portal tunneling." />
-    <meta name="keywords" content="minecraft server manager, paper minecraft, fabric server, forge server, purpur, modpack installer, tauri, rust, portal tunnel" />
-    
-    <!-- Open Graph / Facebook -->
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://hanishuchiha.github.io/mcset/" />
-    <meta property="og:title" content="MCSet — Modern Desktop Minecraft Server Manager" />
-    <meta property="og:description" content="One-click setup for Paper, Fabric, Purpur, Forge, NeoForge, and Vanilla with automatic Java provisioning and Portal tunneling." />
-    <meta property="og:image" content="https://hanishuchiha.github.io/mcset/icon.png" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="apple-touch-icon" href="./icon.png" />
 
-    <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="https://hanishuchiha.github.io/mcset/" />
-    <meta property="twitter:title" content="MCSet — Modern Desktop Minecraft Server Manager" />
-    <meta property="twitter:description" content="One-click setup for Paper, Fabric, Purpur, Forge, NeoForge, and Vanilla with automatic Java provisioning and Portal tunneling." />
-    <meta property="twitter:image" content="https://hanishuchiha.github.io/mcset/icon.png" />
+    <!-- OpenGraph / Discord / Reddit / WhatsApp Preview -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="MCSet" />
+    <meta property="og:url" content="https://hanishuchiha.github.io/mcset/" />
+    <meta property="og:title" content="MCSet — Free Local Minecraft Server Hosting • Zero Port Forwarding" />
+    <meta
+      property="og:description"
+      content="Stop paying monthly hosting fees. Run Paper, Purpur, Fabric, NeoForge & 1-click Modrinth modpacks on your PC with Portal tunneling and a free OpenRouter AI Technician."
+    />
+    <meta property="og:image" content="https://hanishuchiha.github.io/mcset/og-preview.png" />
+    <meta property="og:image:secure_url" content="https://hanishuchiha.github.io/mcset/og-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="MCSet desktop app preview highlighting Zero Port Forwarding, 39 AI MCP Tools, and live server console"
+    />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="MCSet — Free Local Minecraft Server Hosting • Zero Port Forwarding" />
+    <meta
+      name="twitter:description"
+      content="Run Paper, Purpur, Fabric, NeoForge & 1-click Modrinth modpacks locally on your PC — with Portal tunneling and a free OpenRouter AI Technician."
+    />
+    <meta name="twitter:image" content="https://hanishuchiha.github.io/mcset/og-preview.png" />
+    <meta
+      name="twitter:image:alt"
+      content="MCSet desktop app preview highlighting Zero Port Forwarding and AI Technician"
+    />
   </head>
-  <body class="bg-slate-950 text-slate-100 font-sans antialiased selection:bg-emerald-500 selection:text-white min-h-screen">
-    <div id="root"></div>
-    <script type="module" src="./src/main.tsx"></script>
+  <body class="bg-[#030712] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+    <!-- Static semantic hero fallback for search crawlers and zero-JS previewers (replaced on React mount) -->
+    <div id="root">
+      <main style="max-width:760px;margin:64px auto;padding:24px;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">
+        <p style="color:#34d399;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;font-size:13px;">
+          MCSet v0.1.0 • Free Local Minecraft Server Hosting • Zero Port Forwarding • AI Technician
+        </p>
+        <h1 style="font-size:38px;line-height:1.15;color:#ffffff;margin:12px 0 16px;">
+          Stop Paying Monthly Fees to Host a Minecraft Server.
+        </h1>
+        <p style="color:#94a3b8;font-size:18px;margin-bottom:24px;">
+          Run Paper, Purpur, Fabric, NeoForge &amp; 1-click Modrinth modpacks locally on your PC — with built-in Portal
+          tunneling (zero port forwarding) and a free OpenRouter AI Technician.
+        </p>
+        <p>
+          <a href="https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_x64-setup.exe" style="color:#34d399;font-weight:600;margin-right:16px;">Download for Windows (x64)</a>
+          <a href="https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_aarch64.dmg" style="color:#34d399;font-weight:600;margin-right:16px;">Download for macOS (Apple Silicon)</a>
+          <a href="https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_amd64.AppImage" style="color:#34d399;font-weight:600;">Download for Linux (.AppImage)</a>
+        </p>
+      </main>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

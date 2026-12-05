@@ -4,63 +4,66 @@
 
 @layer base {
   html {
+    background-color: #030712;
+    color: #f8fafc;
+    overflow-x: clip;
     scroll-behavior: smooth;
-    overflow-y: scroll;
   }
+
   body {
     background-color: #030712;
-    color: #f1f5f9;
-    overflow-x: hidden;
+    color: #f8fafc;
+    overflow-x: clip;
     min-height: 100vh;
+  }
+
+  :focus-visible {
+    outline: 2px solid #10b981;
+    outline-offset: 2px;
   }
 }
 
-/* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  *, *::before, *::after {
+
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
 
-/* Accessible visible focus states */
-:focus-visible {
-  outline: 2px solid #10b981;
-  outline-offset: 2px;
+.bg-tech-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 10px;
+.surface-card {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, rgba(11, 17, 22, 0.86) 100%);
+  border: 1px solid rgba(51, 65, 85, 0.55);
+  box-shadow: 0 20px 45px -24px rgba(0, 0, 0, 0.75);
 }
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
 ::-webkit-scrollbar-track {
   background: #030712;
 }
+
 ::-webkit-scrollbar-thumb {
   background: #1e293b;
-  border-radius: 5px;
-  border: 2px solid #030712;
+  border-radius: 4px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: #10b981;
-}
-
-/* Custom background pattern */
-.bg-grid-pattern {
-  background-size: 32px 32px;
-  background-image: 
-    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-}
-
-/* Glassmorphism utility */
-.glass-panel {
-  background: rgba(15, 23, 42, 0.7);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #334155;
 }

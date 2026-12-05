@@ -1,131 +1,127 @@
-import React, { useState } from 'react';
-import { Download, Github, Menu, X } from 'lucide-react';
-import { RELEASE_CONFIG } from '../config/releases';
+import { useState } from 'react';
+import { Download, Github, Menu, Star, X } from 'lucide-react';
+import { APP_VERSION, GITHUB_REPO_URL, LiveRepoStats } from '../config/releases';
 
 interface NavbarProps {
-  onDownloadClick: () => void;
+  stats: LiveRepoStats;
+  onOpenAllPlatforms: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onDownloadClick }) => {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+const NAV_LINKS = [
+  { href: '#features', label: 'Why MCSet' },
+  { href: '#preview', label: 'Live Preview & Prompt' },
+  { href: '#install-guide', label: 'Install Guide' },
+];
 
-  const navLinks = [
-    { name: 'Features', href: '#features' },
-    { name: 'Engines', href: '#engines' },
-    { name: 'Tunnels', href: '#tunnels' },
-    { name: 'AI Diagnostics', href: '#ai-assistant' },
-    { name: 'Downloads', href: '#download' },
-    { name: 'FAQ', href: '#faq' },
-  ];
+export function Navbar({ stats, onOpenAllPlatforms }: NavbarProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-50 w-full glass-panel border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          {/* Logo & Brand */}
-          <a href="#" className="flex items-center gap-3 group" aria-label="MCSet Home">
-            <div className="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center p-1.5 shadow-glow-emerald transition-transform group-hover:scale-105">
-              <img 
-                src="./icon.png" 
-                alt="MCSet Logo" 
-                width={36} 
-                height={36} 
-                className="w-full h-full object-contain" 
-              />
-            </div>
-            <div className="flex flex-col">
-              <span className="font-extrabold text-lg tracking-tight text-white flex items-center gap-1.5">
-                MCSet
-                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  {RELEASE_CONFIG.version}
-                </span>
-              </span>
-            </div>
-          </a>
-
-          {/* Desktop Nav */}
-          <nav className="hidden md:flex items-center space-x-6 text-sm font-medium text-slate-300">
-            {navLinks.map((link) => (
-              <a
-                key={link.name}
-                href={link.href}
-                className="hover:text-emerald-400 transition-colors"
-              >
-                {link.name}
-              </a>
-            ))}
-          </nav>
-
-          {/* Action Buttons */}
-          <div className="hidden sm:flex items-center space-x-3">
-            <a
-              href={RELEASE_CONFIG.githubRepoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-all"
-            >
-              <Github className="w-4 h-4" />
-              <span>GitHub</span>
-            </a>
-            <button
-              onClick={onDownloadClick}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg shadow-glow-emerald transition-all transform hover:-translate-y-0.5"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download</span>
-            </button>
+    <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#030712]/85 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <a href="#top" className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none">
+          <img
+            src="./icon.png"
+            alt="MCSet Logo"
+            width={32}
+            height={32}
+            className="h-8 w-8 rounded-lg border border-slate-700/80 object-cover"
+          />
+          <div className="flex items-center gap-2">
+            <span className="text-lg font-bold tracking-tight text-white">MCSet</span>
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+              {APP_VERSION}
+            </span>
           </div>
+        </a>
 
-          {/* Mobile Menu Button */}
-          <div className="flex md:hidden">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800"
-              aria-label="Toggle navigation menu"
-              aria-expanded={mobileMenuOpen}
-            >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Menu Drawer */}
-      {mobileMenuOpen && (
-        <div className="md:hidden glass-panel border-b border-slate-800 px-4 pt-2 pb-6 space-y-3 bg-slate-950/95">
-          {navLinks.map((link) => (
+        <nav className="hidden items-center gap-6 md:flex" aria-label="Primary navigation">
+          {NAV_LINKS.map((item) => (
             <a
-              key={link.name}
-              href={link.href}
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 rounded-md text-base font-medium text-slate-300 hover:text-white hover:bg-slate-800/60"
+              key={item.href}
+              href={item.href}
+              className="text-sm font-medium text-slate-300 transition-colors hover:text-emerald-400"
             >
-              {link.name}
+              {item.label}
             </a>
           ))}
-          <div className="pt-4 border-t border-slate-800 flex flex-col gap-2.5">
-            <a
-              href={RELEASE_CONFIG.githubRepoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-center gap-2 w-full py-2.5 text-sm font-medium text-slate-200 bg-slate-900 border border-slate-700 rounded-lg"
-            >
-              <Github className="w-4 h-4" />
-              GitHub Repository
-            </a>
-            <button
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onDownloadClick();
-              }}
-              className="flex items-center justify-center gap-2 w-full py-2.5 text-sm font-semibold text-slate-950 bg-emerald-400 rounded-lg"
-            >
-              <Download className="w-4 h-4" />
-              Download ({RELEASE_CONFIG.version})
-            </button>
+        </nav>
+
+        <div className="hidden items-center gap-2.5 md:flex">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800"
+          >
+            <Github className="h-3.5 w-3.5 text-slate-300" />
+            <span>GitHub</span>
+            {stats.stars !== null && stats.stars > 0 && (
+              <span className="ml-0.5 inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-amber-300">
+                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                {stats.stars.toLocaleString()}
+              </span>
+            )}
+          </a>
+          <button
+            type="button"
+            onClick={onOpenAllPlatforms}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+          >
+            <Download className="h-3.5 w-3.5" />
+            All Platforms
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMobileOpen((prev) => !prev)}
+          aria-expanded={mobileOpen}
+          aria-label="Toggle navigation menu"
+          className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:border-slate-700 hover:text-white md:hidden"
+        >
+          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+      </div>
+
+      {mobileOpen && (
+        <div className="border-t border-slate-800/80 bg-[#070d18] px-4 py-4 md:hidden">
+          <div className="flex flex-col gap-3">
+            {NAV_LINKS.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg px-2 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-800/70"
+              >
+                {item.label}
+              </a>
+            ))}
+            <div className="mt-1 flex flex-wrap gap-2 border-t border-slate-800/80 pt-3">
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200"
+              >
+                <Github className="h-4 w-4" />
+                GitHub
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenAllPlatforms();
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950"
+              >
+                <Download className="h-4 w-4" />
+                All Platforms
+              </button>
+            </div>
           </div>
         </div>
       )}
     </header>
   );
-};
+}

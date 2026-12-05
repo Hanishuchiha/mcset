@@ -1,39 +1,43 @@
-import React from 'react';
-import { Navbar } from './components/Navbar';
-import { Hero } from './components/Hero';
-import { LiveAppPreview } from './components/LiveAppPreview';
-import { FeatureGrid } from './components/FeatureGrid';
-import { EngineShowcase } from './components/EngineShowcase';
-import { ZeroPortForwarding } from './components/ZeroPortForwarding';
-import { AIAssistantSection } from './components/AIAssistantSection';
-import { DownloadSection } from './components/DownloadSection';
-import { FAQSection } from './components/FAQSection';
+import { useEffect, useState } from 'react';
+import { AllPlatformsModal } from './components/AllPlatformsModal';
+import { DifferentiatorsSection } from './components/DifferentiatorsSection';
 import { Footer } from './components/Footer';
+import { Hero } from './components/Hero';
+import { InteractiveShowcase } from './components/InteractiveShowcase';
+import { Navbar } from './components/Navbar';
+import { LiveRepoStats, detectVisitorEnvironment, fetchLiveRepoStats } from './config/releases';
 
-export const App: React.FC = () => {
-  const scrollToDownload = () => {
-    const el = document.getElementById('download');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
+export function App() {
+  const [env] = useState(() => detectVisitorEnvironment());
+  const [stats, setStats] = useState<LiveRepoStats>({
+    totalDownloads: null,
+    stars: null,
+    loaded: false,
+  });
+  const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchLiveRepoStats(controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        setStats(result);
+      }
+    });
+    return () => controller.abort();
+  }, []);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 bg-grid-pattern selection:bg-emerald-500 selection:text-white relative">
-      <Navbar onDownloadClick={scrollToDownload} />
+    <div className="min-h-screen bg-[#030712] bg-tech-grid text-slate-100">
+      <Navbar stats={stats} onOpenAllPlatforms={() => setModalOpen(true)} />
       <main>
-        <Hero />
-        <LiveAppPreview />
-        <FeatureGrid />
-        <EngineShowcase />
-        <ZeroPortForwarding />
-        <AIAssistantSection />
-        <DownloadSection />
-        <FAQSection />
+        <Hero env={env} stats={stats} onOpenAllPlatforms={() => setModalOpen(true)} />
+        <DifferentiatorsSection />
+        <InteractiveShowcase />
       </main>
-      <Footer />
+      <Footer onOpenAllPlatforms={() => setModalOpen(true)} />
+      <AllPlatformsModal open={modalOpen} onClose={() => setModalOpen(false)} />
     </div>
   );
-};
+}
 
 export default App;
