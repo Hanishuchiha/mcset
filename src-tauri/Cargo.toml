@@ -1,6 +1,6 @@
 [package]
 name = "mcset"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform Minecraft server manager with Portal zero-port-forwarding tunnels, GeyserMC Bedrock crossplay, Auto-Sleep Wake-on-Join, LAN Web Dashboard, System Tray daemon, and 49 AI MCP tools"
 authors = ["Hanishuchiha"]
 edition = "2024"

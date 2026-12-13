@@ -50,15 +50,15 @@
 
 ---
 
-## 📥 Downloads (Latest Published Release v0.1.0)
+## 📥 Downloads (Latest Release v0.2.0)
 
 | Platform | Package | Download |
 | :--- | :--- | :--- |
-| **Windows (x64)** | Setup Installer (`.exe`) | [mcset_0.1.0_x64-setup.exe](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_x64-setup.exe) |
-| **Windows (x64)** | MSI Installer (`.msi`) | [mcset_0.1.0_x64_en-US.msi](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_x64_en-US.msi) |
-| **Windows (x64)** | Portable (`.exe`) | [mcset.exe](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset.exe) |
-| **macOS (Apple Silicon)** | Disk Image (`.dmg`) | [mcset_0.1.0_aarch64.dmg](https://github.com/Hanishuchiha/mcset/releases/download/v0.1.0/mcset_0.1.0_aarch64.dmg) |
-| **Linux (x86_64)** | AppImage / `.deb` / `.rpm` | [GitHub Releases](https://github.com/Hanishuchiha/mcset/releases/tag/v0.1.0) |
+| **Windows (x64)** | Setup Installer (`.exe`) | [mcset_0.2.0_x64-setup.exe](https://github.com/Hanishuchiha/mcset/releases/download/v0.2.0/mcset_0.2.0_x64-setup.exe) |
+| **Windows (x64)** | MSI Installer (`.msi`) | [mcset_0.2.0_x64_en-US.msi](https://github.com/Hanishuchiha/mcset/releases/download/v0.2.0/mcset_0.2.0_x64_en-US.msi) |
+| **Windows (x64)** | Portable (`.exe`) | [mcset.exe](https://github.com/Hanishuchiha/mcset/releases/download/v0.2.0/mcset.exe) |
+| **macOS (Apple Silicon)** | Disk Image (`.dmg`) | [mcset_0.2.0_aarch64.dmg](https://github.com/Hanishuchiha/mcset/releases/download/v0.2.0/mcset_0.2.0_aarch64.dmg) |
+| **Linux (x86_64)** | AppImage / `.deb` / `.rpm` | [GitHub Releases](https://github.com/Hanishuchiha/mcset/releases/tag/v0.2.0) |
 
 Visit the landing page at **[https://hanishuchiha.github.io/mcset/](https://hanishuchiha.github.io/mcset/)**.
 

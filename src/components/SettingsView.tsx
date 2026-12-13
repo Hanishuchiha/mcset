@@ -455,7 +455,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-xs font-bold text-foreground">Application Updates</h3>
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-secondary border border-border text-muted-foreground font-mono">
-                    {effectiveUpdateInfo?.current_version || effectiveUpdateContext?.current_version || "v0.1.0"}
+                    {effectiveUpdateInfo?.current_version || effectiveUpdateContext?.current_version || "v0.2.0"}
                   </span>
                   {(effectiveUpdateInfo?.install_kind_label || effectiveUpdateContext?.install_kind_label) && (
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium">
