@@ -9,6 +9,8 @@ import {
   Archive,
   Clock,
   FolderOpen,
+  ShieldCheck,
+  Save,
 } from "lucide-react";
 import { BackupRecord, ServerProfile } from "../types";
 import { api } from "../lib/api";
@@ -16,14 +18,21 @@ import { ConfirmModal } from "./ConfirmModal";
 
 interface BackupManagerViewProps {
   server: ServerProfile;
+  onProfileUpdated?: (updated: ServerProfile) => void;
 }
 
-export const BackupManagerView: React.FC<BackupManagerViewProps> = ({ server }) => {
+export const BackupManagerView: React.FC<BackupManagerViewProps> = ({
+  server,
+  onProfileUpdated,
+}) => {
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [backupDescription, setBackupDescription] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const [retentionCount, setRetentionCount] = useState<number>(server.backup_retention_max_count ?? 10);
+  const [retentionDays, setRetentionDays] = useState<number>(server.backup_retention_max_days ?? 30);
+  const [savingRetention, setSavingRetention] = useState(false);
   const [notification, setNotification] = useState<{
     type: "success" | "error";
     message: string;
@@ -59,8 +68,53 @@ export const BackupManagerView: React.FC<BackupManagerViewProps> = ({ server }) 
   };
 
   useEffect(() => {
+    setRetentionCount(server.backup_retention_max_count ?? 10);
+    setRetentionDays(server.backup_retention_max_days ?? 30);
     loadBackups();
-  }, [server.id]);
+  }, [server.id, server.backup_retention_max_count, server.backup_retention_max_days]);
+
+  const handleSaveRetention = async (pruneNow: boolean) => {
+    setSavingRetention(true);
+    try {
+      const normalizedCount = retentionCount > 0 ? retentionCount : null;
+      const normalizedDays = retentionDays > 0 ? retentionDays : null;
+      const pruneRes = await api.updateBackupRetention(
+        server.id,
+        normalizedCount,
+        normalizedDays,
+        pruneNow
+      );
+      if (onProfileUpdated) {
+        onProfileUpdated({
+          ...server,
+          backup_retention_max_count: normalizedCount,
+          backup_retention_max_days: normalizedDays,
+        });
+      }
+      if (pruneNow) {
+        await loadBackups();
+      }
+      setNotification({
+        type: "success",
+        message: pruneNow
+          ? pruneRes.deleted_count > 0
+            ? `Retention saved and pruned ${pruneRes.deleted_count} old backup(s) (${(
+                pruneRes.freed_bytes /
+                (1024 * 1024)
+              ).toFixed(1)} MB freed).`
+            : "Retention saved — no backups exceeded your retention limits."
+          : "Backup auto-retention policy updated.",
+      });
+      setTimeout(() => setNotification(null), 5000);
+    } catch (err) {
+      setNotification({
+        type: "error",
+        message: `Failed updating retention: ${String(err)}`,
+      });
+    } finally {
+      setSavingRetention(false);
+    }
+  };
 
   const handleCreateBackup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,6 +248,68 @@ export const BackupManagerView: React.FC<BackupManagerViewProps> = ({ server }) 
           <span>{notification.message}</span>
         </div>
       )}
+
+      {/* Auto-Retention & SSD Pruning Bar */}
+      <div className="bg-card border border-border rounded-xl p-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <div className="p-2 rounded-lg bg-sky-500/15 text-sky-400 shrink-0 mt-0.5">
+            <ShieldCheck className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-xs font-bold text-foreground">Auto-Retention & SSD Pruning</h3>
+            <p className="text-[11px] text-muted-foreground">
+              Automatically rotates old manual and cron snapshots after new backups complete (`0` = unlimited).
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="space-y-1">
+            <label className="text-[10px] font-semibold text-muted-foreground block">
+              Keep Last N Snapshots
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={500}
+              value={retentionCount}
+              onChange={(e) => setRetentionCount(Math.max(0, Number(e.target.value)))}
+              aria-label="Keep Last N Snapshots"
+              className="w-28 bg-secondary/70 border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-foreground"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-[10px] font-semibold text-muted-foreground block">
+              Max Age (Days)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={3650}
+              value={retentionDays}
+              onChange={(e) => setRetentionDays(Math.max(0, Number(e.target.value)))}
+              aria-label="Max Age Days"
+              className="w-28 bg-secondary/70 border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-foreground"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={savingRetention}
+            onClick={() => handleSaveRetention(false)}
+            className="px-3 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5 text-emerald-400" /> Save Policy
+          </button>
+          <button
+            type="button"
+            disabled={savingRetention}
+            onClick={() => handleSaveRetention(true)}
+            className="px-3 py-1.5 text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 rounded-lg disabled:opacity-50"
+          >
+            {savingRetention ? "Pruning..." : "Prune Now"}
+          </button>
+        </div>
+      </div>
 
       {/* Backups List */}
       <div className="flex-1 bg-card border border-border rounded-xl flex flex-col overflow-hidden">

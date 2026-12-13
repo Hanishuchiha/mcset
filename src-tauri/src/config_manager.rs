@@ -197,6 +197,156 @@ pub const KNOWN_PROPERTIES: &[PropertyDefinition] = &[
         restart_required: true,
         allowed_values: None,
     },
+    PropertyDefinition {
+        key: "level-type",
+        data_type: "select",
+        category: "World",
+        description: "World preset determining terrain generation style.",
+        default_val: "minecraft:normal",
+        restart_required: true,
+        allowed_values: Some(&[
+            "minecraft:normal",
+            "minecraft:flat",
+            "minecraft:large_biomes",
+            "minecraft:amplified",
+            "minecraft:single_biome_surface",
+        ]),
+    },
+    PropertyDefinition {
+        key: "allow-nether",
+        data_type: "boolean",
+        category: "World",
+        description: "Allows players to travel to and generate the Nether dimension.",
+        default_val: "true",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "spawn-npcs",
+        data_type: "boolean",
+        category: "World",
+        description: "Controls whether villagers and wandering traders can spawn.",
+        default_val: "true",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "force-gamemode",
+        data_type: "boolean",
+        category: "Gameplay",
+        description: "Forces players back into the default server gamemode when they join.",
+        default_val: "false",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "max-tick-time",
+        data_type: "number",
+        category: "Gameplay",
+        description: "Max ms a single tick may take before watchdog stops the server (-1 disables watchdog kills for heavy modpacks).",
+        default_val: "60000",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "player-idle-timeout",
+        data_type: "number",
+        category: "General",
+        description: "Minutes before idle players are kicked (0 disables idle kick).",
+        default_val: "0",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "pause-when-empty-seconds",
+        data_type: "number",
+        category: "General",
+        description: "Minecraft 1.21.2+ option: seconds with zero players before pausing server ticks (0 disables).",
+        default_val: "60",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "enable-status",
+        data_type: "boolean",
+        category: "Network",
+        description: "Shows the server as online in the multiplayer server list ping.",
+        default_val: "true",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "hide-online-players",
+        data_type: "boolean",
+        category: "Security",
+        description: "Hides player names in multiplayer ping tooltips for privacy.",
+        default_val: "false",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "enforce-secure-profile",
+        data_type: "boolean",
+        category: "Security",
+        description: "Requires Mojang-signed public chat keys (disable for certain chat plugins, proxies, or Geyser compatibility).",
+        default_val: "true",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "resource-pack",
+        data_type: "string",
+        category: "General",
+        description: "Direct HTTPS download URL for a server resource pack pushed to joining players.",
+        default_val: "",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "require-resource-pack",
+        data_type: "boolean",
+        category: "General",
+        description: "Disconnects players who decline downloading the configured server resource pack.",
+        default_val: "false",
+        restart_required: false,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "sync-chunk-writes",
+        data_type: "boolean",
+        category: "World",
+        description: "Flushes chunk writes synchronously to disk on every save (disable only if NVMe/SSD I/O stalls).",
+        default_val: "true",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "enable-rcon",
+        data_type: "boolean",
+        category: "Network",
+        description: "Enables remote RCON console access over TCP.",
+        default_val: "false",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "rcon.port",
+        data_type: "number",
+        category: "Network",
+        description: "TCP port for RCON connections (default 25575).",
+        default_val: "25575",
+        restart_required: true,
+        allowed_values: None,
+    },
+    PropertyDefinition {
+        key: "rcon.password",
+        data_type: "string",
+        category: "Security",
+        description: "Password protecting remote RCON access (leave empty if RCON is disabled).",
+        default_val: "",
+        restart_required: true,
+        allowed_values: None,
+    },
 ];
 
 pub struct ConfigManager;
@@ -370,11 +520,9 @@ impl ConfigManager {
         Ok(diffs)
     }
 
-    /// Reads raw config file content safely
+    /// Reads raw config file content safely (supports top-level & nested config files like `config/paper-global.yml`)
     pub fn read_raw(server_dir: &Path, file_name: &str) -> Result<String> {
-        SecurityPolicy::validate_file_name(file_name)?;
-        let file_path = server_dir.join(file_name);
-        let validated = SecurityPolicy::validate_path_within_root(server_dir, &file_path)?;
+        let validated = SecurityPolicy::resolve_server_relative_path(server_dir, file_name)?;
         if !validated.exists() {
             return Ok("".to_string());
         }
@@ -382,19 +530,29 @@ impl ConfigManager {
         Ok(content)
     }
 
-    /// Writes raw config file content safely with backup
+    /// Writes raw config file content safely with atomic replacement and timestamped backup
     pub fn write_raw(server_dir: &Path, file_name: &str, content: &str) -> Result<()> {
-        SecurityPolicy::validate_file_name(file_name)?;
-        let file_path = server_dir.join(file_name);
-        let validated = SecurityPolicy::validate_path_within_root(server_dir, &file_path)?;
+        let validated = SecurityPolicy::resolve_server_relative_path(server_dir, file_name)?;
+
+        if let Some(parent) = validated.parent() {
+            if !parent.exists() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+
+        let base_name = validated
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config");
+        let parent_dir = validated.parent().unwrap_or(server_dir);
 
         if validated.exists() {
             let now = chrono::Utc::now().format("%Y%m%d_%H%M%S");
-            let backup_path = server_dir.join(format!("{}.bak.{}", file_name, now));
+            let backup_path = parent_dir.join(format!("{}.bak.{}", base_name, now));
             let _ = fs::copy(&validated, backup_path);
         }
 
-        let tmp_path = server_dir.join(format!(".{}.tmp", file_name));
+        let tmp_path = parent_dir.join(format!(".{}.tmp", base_name));
         fs::write(&tmp_path, content)?;
         fs::rename(tmp_path, validated)?;
         Ok(())
@@ -427,6 +585,12 @@ mod tests {
         assert!(final_content.contains("motd=Updated Awesome Server"));
         assert!(final_content.contains("server-port=25565"));
         assert!(final_content.contains("difficulty=hard"));
+
+        // Nested safe config write & traversal rejection
+        ConfigManager::write_raw(&temp_dir, "config/paper-global.yml", "proxies:\n  velocity:\n    enabled: true\n").unwrap();
+        let read_nested = ConfigManager::read_raw(&temp_dir, "config/paper-global.yml").unwrap();
+        assert!(read_nested.contains("velocity:"));
+        assert!(ConfigManager::read_raw(&temp_dir, "../escape.yml").is_err());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

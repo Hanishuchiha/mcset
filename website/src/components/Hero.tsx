@@ -93,10 +93,11 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
             </h1>
 
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-              Run <strong className="font-semibold text-white">Paper, Purpur, Fabric, NeoForge</strong> &amp; 1-click{' '}
-              <strong className="font-semibold text-white">Modrinth modpacks</strong> locally on your PC — with built-in{' '}
-              <span className="text-emerald-300">Portal tunneling (zero port forwarding)</span> and a free{' '}
-              <span className="text-cyan-300">OpenRouter AI Technician</span>.
+              Run <strong className="font-semibold text-white">Paper, Purpur, Fabric, NeoForge &amp; Velocity</strong> locally
+              on your PC with <span className="text-emerald-300">Portal tunneling</span>,{' '}
+              <strong className="font-semibold text-white">1-click Bedrock crossplay</strong>,{' '}
+              <strong className="font-semibold text-white">Auto-Sleep Wake-on-Join</strong>, and a free{' '}
+              <span className="text-cyan-300">49-tool AI Technician</span>.
             </p>
 
             {/* Mobile Save/Send-to-PC Card: shown prominently on mobile devices & compact mobile screens */}

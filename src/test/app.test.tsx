@@ -8,6 +8,12 @@ import { WorldManagerView } from "../components/WorldManagerView";
 import { SettingsView } from "../components/SettingsView";
 import { AiAssistantView } from "../components/AiAssistantView";
 import { AppUpdateModal } from "../components/AppUpdateModal";
+import { AutomationView } from "../components/AutomationView";
+import { ServerList } from "../components/ServerList";
+import { TelemetryPanel } from "../components/TelemetryPanel";
+import { WebLoginScreen } from "../components/WebLoginScreen";
+import { BackupManagerView } from "../components/BackupManagerView";
+import { ExtensionManagerView } from "../components/ExtensionManagerView";
 import { App } from "../App";
 import { api } from "../lib/api";
 import { AppUpdateInfo, ServerProfile } from "../types";
@@ -92,10 +98,13 @@ describe("MCSet Platform Components", () => {
     expect(screen.getByText("Visual Settings")).toBeInTheDocument();
     expect(screen.getByText("Raw Editor")).toBeInTheDocument();
 
-    // Switch to Raw Editor
+    // Switch to Raw Editor & verify multi-file selector
     fireEvent.click(screen.getByText("Raw Editor"));
     expect(screen.getByText(/Editing/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/server\.properties content/i)).toBeInTheDocument();
+    const rawSelect = screen.getByLabelText("Raw config file selector");
+    fireEvent.change(rawSelect, { target: { value: "config/paper-global.yml" } });
+    expect(await screen.findByPlaceholderText(/config\/paper-global\.yml content/i)).toBeInTheDocument();
   });
 
   it("renders ShareServerModal with Portal tunnel statuses and controls", async () => {
@@ -150,6 +159,9 @@ describe("MCSet Platform Components", () => {
     );
 
     expect(screen.getByDisplayValue(/MaxGCPauseMillis=200/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Auto-start this server automatically when MCSet launches/i)
+    ).toBeInTheDocument();
   });
 
   it("renders WorldManagerView Danger Zone to reset all worlds including Overworld", async () => {
@@ -363,5 +375,195 @@ describe("MCSet Platform Components", () => {
     });
     fireEvent.click(stopAndInstallBtn);
     expect(onInstallReady).toHaveBeenCalledWith(true);
+  });
+
+  it("renders AutomationView with Watchdog policy, Auto-Sleep settings, and Cron Task Chain builder", async () => {
+    const createSpy = vi.spyOn(api, "createTaskChain").mockResolvedValue({
+      id: "chain-1",
+      server_id: mockServer.id,
+      name: "Nightly Restart & Backup",
+      cron_expr: "0 4 * * *",
+      enabled: true,
+      steps: [
+        { type: "send_command", command: "/say Server restarting..." },
+        { type: "delay", seconds: 60 },
+        { type: "stop_server" },
+      ],
+      created_at: 1700000000,
+      updated_at: 1700000000,
+    });
+    try {
+      render(<AutomationView server={mockServer} onProfileUpdated={vi.fn()} />);
+
+      expect(screen.getByText(/Boot Auto-Start/i)).toBeInTheDocument();
+      expect(screen.getByText(/Crash Watchdog & Loop Guard/i)).toBeInTheDocument();
+      expect(screen.getByText(/Auto-Sleep & Wake-on-Join/i)).toBeInTheDocument();
+      expect(screen.getByLabelText("Auto-Start Server on Launch")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /New Task Chain/i }));
+      expect(screen.getByText(/Save Cron Workflow/i)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Save Cron Workflow/i }));
+      await waitFor(() => {
+        expect(createSpy).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it("groups Velocity proxy stack members cleanly and triggers Start Stack with shared memory budget", async () => {
+    const startStackSpy = vi.spyOn(api, "startServerStack").mockResolvedValue(["proxy-1", "lobby-1"]);
+    const stackServers: ServerProfile[] = [
+      {
+        ...mockServer,
+        id: "proxy-1",
+        name: "Edge Velocity Proxy",
+        server_type: "velocity",
+        port: 25577,
+        max_ram_mb: 1024,
+        group_id: "survival-net",
+        group_name: "Survival Network",
+        stack_role: "proxy",
+      },
+      {
+        ...mockServer,
+        id: "lobby-1",
+        name: "Lobby Realm",
+        port: 25566,
+        max_ram_mb: 4096,
+        group_id: "survival-net",
+        group_name: "Survival Network",
+        stack_role: "backend",
+      },
+    ];
+
+    try {
+      render(
+        <ServerList
+          servers={stackServers}
+          activeServer={stackServers[0]}
+          onSelectServer={vi.fn()}
+          onOpenCreateModal={vi.fn()}
+          onServerDeleted={vi.fn()}
+          onProfileUpdated={vi.fn()}
+          serverStatuses={{}}
+          onStartServer={vi.fn()}
+          onStopServer={vi.fn()}
+        />
+      );
+
+      expect(await screen.findByText(/Survival Network Stack/i)).toBeInTheDocument();
+      expect(await screen.findByText(/Shared Memory Budget/i)).toBeInTheDocument();
+
+      const startStackBtn = screen.getByRole("button", { name: /Start Stack/i });
+      fireEvent.click(startStackBtn);
+      await waitFor(() => {
+        expect(startStackSpy).toHaveBeenCalledWith("survival-net");
+      });
+
+      const autoBootBtns = screen.getAllByRole("button", { name: /Auto-Boot: OFF/i });
+      expect(autoBootBtns.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      startStackSpy.mockRestore();
+    }
+  });
+
+  it("renders TelemetryPanel with JVM RAM, CPU, and TPS/MSPT readouts", async () => {
+    const histSpy = vi.spyOn(api, "getTelemetryHistory").mockResolvedValue([
+      {
+        server_id: mockServer.id,
+        timestamp_ms: Date.now(),
+        memory_used_mb: 1420,
+        memory_allocated_mb: 4096,
+        cpu_percent: 24.5,
+        tps: 19.8,
+        mspt: 14.2,
+        online_players: 3,
+      },
+    ]);
+
+    try {
+      render(<TelemetryPanel serverId={mockServer.id} maxRamMb={4096} isRunning={true} />);
+      expect(await screen.findByText(/1420 MB/i)).toBeInTheDocument();
+      expect(screen.getByText(/24\.5%/i)).toBeInTheDocument();
+      expect(screen.getByText(/19\.8 TPS/i)).toBeInTheDocument();
+    } finally {
+      histSpy.mockRestore();
+    }
+  });
+
+  it("renders SettingsView LAN Web Dashboard RBAC controls and WebLoginScreen", async () => {
+    render(<SettingsView />);
+    expect(await screen.findByText(/Local \/ LAN Web Dashboard/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enable Web Dashboard/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Add User/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Headless & System Tray Background Service/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Minimize to Tray/i })).toBeInTheDocument();
+    expect(screen.getByLabelText("Launch at OS Login")).toBeInTheDocument();
+
+    render(<WebLoginScreen onSignedIn={vi.fn()} />);
+    expect(screen.getByText(/MCSet LAN Web Dashboard/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Sign In to Dashboard/i })).toBeInTheDocument();
+  });
+
+  it("renders BackupManagerView Auto-Retention & SSD Pruning and triggers prune", async () => {
+    const pruneSpy = vi.spyOn(api, "updateBackupRetention").mockResolvedValue({
+      deleted_count: 2,
+      freed_bytes: 5242880,
+      deleted_files: ["bk_old_1.zip", "bk_old_2.zip"],
+    });
+
+    try {
+      render(<BackupManagerView server={mockServer} />);
+      expect(await screen.findByText(/Auto-Retention & SSD Pruning/i)).toBeInTheDocument();
+
+      const maxCountInput = screen.getByLabelText("Keep Last N Snapshots");
+      fireEvent.change(maxCountInput, { target: { value: "5" } });
+
+      const pruneBtn = screen.getByRole("button", { name: /Prune Now/i });
+      fireEvent.click(pruneBtn);
+
+      await waitFor(() => {
+        expect(pruneSpy).toHaveBeenCalledWith(mockServer.id, 5, 30, true);
+      });
+      expect(await screen.findByText(/pruned 2 old backup\(s\)/i)).toBeInTheDocument();
+    } finally {
+      pruneSpy.mockRestore();
+    }
+  });
+
+  it("renders ExtensionManagerView 1-Click Bedrock Crossplay (GeyserMC + Floodgate) toggle", async () => {
+    const toggleSpy = vi.spyOn(api, "toggleGeyserCrossplay").mockResolvedValue({
+      supported: true,
+      support_note: "Java clients connect via TCP (25565); Bedrock clients connect via UDP 19132.",
+      platform_label: "Paper / Spigot",
+      extension_folder: "plugins",
+      installed: true,
+      enabled: true,
+      geyser_installed: true,
+      floodgate_installed: true,
+      geyser_file: "Geyser-Spigot.jar",
+      floodgate_file: "floodgate-spigot.jar",
+      bedrock_udp_port: 19132,
+      requires_restart: false,
+    });
+
+    try {
+      render(<ExtensionManagerView server={mockServer} />);
+      expect(
+        await screen.findByText(/1-Click Bedrock Crossplay \(GeyserMC \+ Floodgate\)/i)
+      ).toBeInTheDocument();
+
+      const enableBtn = screen.getByRole("button", { name: /Enable Crossplay/i });
+      fireEvent.click(enableBtn);
+
+      await waitFor(() => {
+        expect(toggleSpy).toHaveBeenCalledWith(mockServer.id, true, false);
+      });
+      expect(await screen.findByText(/Active \(UDP :19132\)/i)).toBeInTheDocument();
+    } finally {
+      toggleSpy.mockRestore();
+    }
   });
 });

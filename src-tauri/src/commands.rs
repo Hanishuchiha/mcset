@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::ai_agent::AiAgent;
 use crate::app_updater::{
@@ -20,23 +20,35 @@ use crate::models::{
     ServerStatus, ServerType,
 };
 use crate::models::{
-    BannedIp, BannedPlayer, FileEntry, OpPlayer, PendingCommandApproval, PortalServerStatus,
-    ProviderBuildInfo, ServerPlayerData, ServerStatusState, VersionManifest, WhitelistPlayer,
-    WorldDetails,
+    BannedIp, BannedPlayer, CrashTriageResult, CreateTaskChainRequest, FileEntry, OpPlayer,
+    PendingCommandApproval, PortalServerStatus, ProviderBuildInfo, ServerCrashEvent,
+    ServerPlayerData, ServerStatusState, ServerTelemetryPoint, SystemMemoryInfo, TaskChain,
+    VersionManifest, WebDashboardConfig, WebDashboardStatus, WebRole, WebUserPublic,
+    WhitelistPlayer, WorldDetails,
 };
 use crate::modpack_manager::ModpackManager;
 use crate::openrouter_oauth::{
     OpenRouterFreeModel, OpenRouterOAuthManager, fetch_live_free_models, normalize_openrouter_model,
 };
 use crate::portal_manager::PortalManager;
+use crate::scheduler::TaskChainScheduler;
 use crate::security::SecurityPolicy;
 use crate::server_lifecycle::ServerLifecycleManager;
+use crate::sleep_proxy::SleepProxyManager;
 use crate::software_manager::SoftwareProviderManager;
+use crate::telemetry::TelemetryHub;
+use crate::web_server::{WebDashboardManager, WebInvokeHandler, hash_password_salted};
 use serde_json::json;
+use tauri::ipc::Channel;
 
+#[derive(Clone)]
 pub struct AppState {
     pub db: Database,
     pub lifecycle: ServerLifecycleManager,
+    pub telemetry: TelemetryHub,
+    pub sleep_proxy: SleepProxyManager,
+    pub scheduler: TaskChainScheduler,
+    pub web_server: WebDashboardManager,
     pub mcp_engine: Arc<McpToolEngine>,
     pub ai_agent: Arc<AiAgent>,
     pub software_manager: Arc<SoftwareProviderManager>,
@@ -63,6 +75,13 @@ pub async fn get_server(
 #[tauri::command]
 pub async fn create_server(
     state: State<'_, AppState>,
+    req: CreateServerRequest,
+) -> Result<ServerProfile, String> {
+    core_create_server(state.inner(), req).await
+}
+
+pub(crate) async fn core_create_server(
+    state: &AppState,
     req: CreateServerRequest,
 ) -> Result<ServerProfile, String> {
     SecurityPolicy::validate_server_name(&req.name).map_err(|e| e.to_string())?;
@@ -278,7 +297,16 @@ pub async fn create_server(
         jar_file,
         port,
         eula_accepted: req.accept_eula,
-        autostart: false,
+        autostart: req.autostart.unwrap_or(false),
+        group_id: req.group_id,
+        group_name: req.group_name,
+        stack_role: req.stack_role,
+        auto_restart: true,
+        auto_sleep_enabled: false,
+        auto_sleep_idle_minutes: 15,
+        sleep_motd: None,
+        backup_retention_max_count: Some(10),
+        backup_retention_max_days: Some(30),
         created_at: now,
         updated_at: now,
     };
@@ -297,12 +325,44 @@ pub async fn create_server(
         )
         .map_err(|e| e.to_string())?;
 
+    if req.enable_bedrock_crossplay == Some(true) {
+        if let Err(err) =
+            ExtensionManager::set_geyser_crossplay(&server_dir, &profile, true, false, false).await
+        {
+            log::warn!(
+                "[Geyser] Skipped initial Bedrock Crossplay install on '{}': {}",
+                profile.name,
+                err
+            );
+            let _ = state.db.record_operation(
+                Some(&id),
+                "bedrock_crossplay",
+                &format!("Bedrock crossplay install skipped: {}", err),
+                false,
+            );
+        } else {
+            let _ = state.db.record_operation(
+                Some(&id),
+                "bedrock_crossplay",
+                "Installed GeyserMC + Floodgate Bedrock crossplay on server creation",
+                true,
+            );
+        }
+    }
+
     Ok(profile)
 }
 
 #[tauri::command]
 pub async fn update_server_profile(
     state: State<'_, AppState>,
+    profile: ServerProfile,
+) -> Result<ServerProfile, String> {
+    core_update_server_profile(state.inner(), profile).await
+}
+
+pub(crate) async fn core_update_server_profile(
+    state: &AppState,
     profile: ServerProfile,
 ) -> Result<ServerProfile, String> {
     SecurityPolicy::validate_server_name(&profile.name).map_err(|e| e.to_string())?;
@@ -325,8 +385,22 @@ pub async fn delete_server(
     server_id: String,
     delete_files: bool,
 ) -> Result<bool, String> {
+    core_delete_server(state.inner(), server_id, delete_files).await
+}
+
+pub(crate) async fn core_delete_server(
+    state: &AppState,
+    server_id: String,
+    delete_files: bool,
+) -> Result<bool, String> {
     if let Some(server) = state.db.get_server(&server_id).map_err(|e| e.to_string())? {
         let _ = state.lifecycle.stop_server(&server_id);
+        state.sleep_proxy.stop_sleeping(&server_id);
+        if let Ok(chains) = state.db.list_task_chains(&server_id) {
+            for ch in chains {
+                let _ = state.scheduler.delete_chain(&ch.id).await;
+            }
+        }
         if delete_files {
             let path = PathBuf::from(&server.server_dir);
             if path.exists() {
@@ -356,6 +430,14 @@ pub async fn start_server(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<bool, String> {
+    core_start_server(&app, state.inner(), server_id).await
+}
+
+pub(crate) async fn core_start_server(
+    app: &AppHandle,
+    state: &AppState,
+    server_id: String,
+) -> Result<bool, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -376,12 +458,20 @@ pub async fn stop_server(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<bool, String> {
+    core_stop_server(&app, state.inner(), server_id).await
+}
+
+pub(crate) async fn core_stop_server(
+    app: &AppHandle,
+    state: &AppState,
+    server_id: String,
+) -> Result<bool, String> {
     state
         .lifecycle
         .stop_server(&server_id)
         .map_err(|e| e.to_string())?;
     // Stop Portal tunnel for this server if active
-    state.portal_manager.stop_tunnel(&server_id, Some(&app));
+    state.portal_manager.stop_tunnel(&server_id, Some(app));
     Ok(true)
 }
 
@@ -389,6 +479,14 @@ pub async fn stop_server(
 pub async fn restart_server(
     app: AppHandle,
     state: State<'_, AppState>,
+    server_id: String,
+) -> Result<bool, String> {
+    core_restart_server(&app, state.inner(), server_id).await
+}
+
+pub(crate) async fn core_restart_server(
+    app: &AppHandle,
+    state: &AppState,
     server_id: String,
 ) -> Result<bool, String> {
     let server = state
@@ -399,7 +497,8 @@ pub async fn restart_server(
 
     state
         .lifecycle
-        .restart_server(app.clone(), &server)
+        .restart_server_async(app.clone(), &server)
+        .await
         .map_err(|e| e.to_string())?;
 
     Ok(true)
@@ -515,6 +614,13 @@ pub async fn get_server_config(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<Vec<ServerConfigItem>, String> {
+    core_get_server_config(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_get_server_config(
+    state: &AppState,
+    server_id: String,
+) -> Result<Vec<ServerConfigItem>, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -530,6 +636,14 @@ pub async fn propose_server_config(
     server_id: String,
     updates: BTreeMap<String, String>,
 ) -> Result<Vec<ConfigDiff>, String> {
+    core_propose_server_config(state.inner(), server_id, updates).await
+}
+
+pub(crate) async fn core_propose_server_config(
+    state: &AppState,
+    server_id: String,
+    updates: BTreeMap<String, String>,
+) -> Result<Vec<ConfigDiff>, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -542,6 +656,14 @@ pub async fn propose_server_config(
 #[tauri::command]
 pub async fn apply_server_config(
     state: State<'_, AppState>,
+    server_id: String,
+    updates: BTreeMap<String, String>,
+) -> Result<Vec<ConfigDiff>, String> {
+    core_apply_server_config(state.inner(), server_id, updates).await
+}
+
+pub(crate) async fn core_apply_server_config(
+    state: &AppState,
     server_id: String,
     updates: BTreeMap<String, String>,
 ) -> Result<Vec<ConfigDiff>, String> {
@@ -570,6 +692,14 @@ pub async fn read_raw_config(
     server_id: String,
     file_name: String,
 ) -> Result<String, String> {
+    core_read_raw_config(state.inner(), server_id, file_name).await
+}
+
+pub(crate) async fn core_read_raw_config(
+    state: &AppState,
+    server_id: String,
+    file_name: String,
+) -> Result<String, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -582,6 +712,15 @@ pub async fn read_raw_config(
 #[tauri::command]
 pub async fn write_raw_config(
     state: State<'_, AppState>,
+    server_id: String,
+    file_name: String,
+    content: String,
+) -> Result<bool, String> {
+    core_write_raw_config(state.inner(), server_id, file_name, content).await
+}
+
+pub(crate) async fn core_write_raw_config(
+    state: &AppState,
     server_id: String,
     file_name: String,
     content: String,
@@ -601,6 +740,13 @@ pub async fn list_extensions(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<Vec<ExtensionItem>, String> {
+    core_list_extensions(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_list_extensions(
+    state: &AppState,
+    server_id: String,
+) -> Result<Vec<ExtensionItem>, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -613,6 +759,14 @@ pub async fn list_extensions(
 #[tauri::command]
 pub async fn toggle_extension(
     state: State<'_, AppState>,
+    server_id: String,
+    file_name: String,
+) -> Result<String, String> {
+    core_toggle_extension(state.inner(), server_id, file_name).await
+}
+
+pub(crate) async fn core_toggle_extension(
+    state: &AppState,
     server_id: String,
     file_name: String,
 ) -> Result<String, String> {
@@ -630,6 +784,14 @@ pub async fn toggle_extension(
 #[tauri::command]
 pub async fn remove_extension(
     state: State<'_, AppState>,
+    server_id: String,
+    file_name: String,
+) -> Result<bool, String> {
+    core_remove_extension(state.inner(), server_id, file_name).await
+}
+
+pub(crate) async fn core_remove_extension(
+    state: &AppState,
     server_id: String,
     file_name: String,
 ) -> Result<bool, String> {
@@ -697,6 +859,17 @@ pub async fn install_modrinth_extension(
     filename: String,
     sha512: Option<String>,
 ) -> Result<String, String> {
+    core_install_modrinth_extension(state.inner(), server_id, version_file_url, filename, sha512)
+        .await
+}
+
+pub(crate) async fn core_install_modrinth_extension(
+    state: &AppState,
+    server_id: String,
+    version_file_url: String,
+    filename: String,
+    sha512: Option<String>,
+) -> Result<String, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -734,12 +907,27 @@ pub async fn list_backups(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<Vec<BackupRecord>, String> {
+    core_list_backups(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_list_backups(
+    state: &AppState,
+    server_id: String,
+) -> Result<Vec<BackupRecord>, String> {
     state.db.list_backups(&server_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn create_backup(
     state: State<'_, AppState>,
+    server_id: String,
+    description: String,
+) -> Result<BackupRecord, String> {
+    core_create_backup(state.inner(), server_id, description).await
+}
+
+pub(crate) async fn core_create_backup(
+    state: &AppState,
     server_id: String,
     description: String,
 ) -> Result<BackupRecord, String> {
@@ -753,6 +941,12 @@ pub async fn create_backup(
     let rec =
         BackupManager::create_backup(&path, &server_id, &description).map_err(|e| e.to_string())?;
     state.db.insert_backup(&rec).map_err(|e| e.to_string())?;
+    let _ = BackupManager::prune_backups(
+        &state.db,
+        &server,
+        chrono::Utc::now().timestamp(),
+        Some(&rec.id),
+    );
     state
         .db
         .record_operation(
@@ -766,8 +960,89 @@ pub async fn create_backup(
 }
 
 #[tauri::command]
+pub async fn prune_server_backups(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<crate::models::PruneBackupsResult, String> {
+    core_prune_server_backups(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_prune_server_backups(
+    state: &AppState,
+    server_id: String,
+) -> Result<crate::models::PruneBackupsResult, String> {
+    let server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+    BackupManager::prune_backups(&state.db, &server, chrono::Utc::now().timestamp(), None)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_backup_retention(
+    state: State<'_, AppState>,
+    server_id: String,
+    max_count: Option<u32>,
+    max_days: Option<u32>,
+    prune_now: Option<bool>,
+) -> Result<crate::models::PruneBackupsResult, String> {
+    core_update_backup_retention(state.inner(), server_id, max_count, max_days, prune_now).await
+}
+
+pub(crate) async fn core_update_backup_retention(
+    state: &AppState,
+    server_id: String,
+    max_count: Option<u32>,
+    max_days: Option<u32>,
+    prune_now: Option<bool>,
+) -> Result<crate::models::PruneBackupsResult, String> {
+    let mut server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+
+    if let Some(c) = max_count {
+        if c > 500 {
+            return Err("Max snapshot count cannot exceed 500".to_string());
+        }
+    }
+    if let Some(d) = max_days {
+        if d > 3650 {
+            return Err("Max retention days cannot exceed 3650".to_string());
+        }
+    }
+
+    server.backup_retention_max_count = max_count;
+    server.backup_retention_max_days = max_days;
+    server.updated_at = chrono::Utc::now().timestamp();
+    state.db.update_server(&server).map_err(|e| e.to_string())?;
+
+    if prune_now.unwrap_or(false) {
+        BackupManager::prune_backups(&state.db, &server, chrono::Utc::now().timestamp(), None)
+            .map_err(|e| e.to_string())
+    } else {
+        Ok(crate::models::PruneBackupsResult {
+            deleted_count: 0,
+            freed_bytes: 0,
+            deleted_files: Vec::new(),
+        })
+    }
+}
+
+#[tauri::command]
 pub async fn restore_backup(
     state: State<'_, AppState>,
+    server_id: String,
+    file_name: String,
+) -> Result<bool, String> {
+    core_restore_backup(state.inner(), server_id, file_name).await
+}
+
+pub(crate) async fn core_restore_backup(
+    state: &AppState,
     server_id: String,
     file_name: String,
 ) -> Result<bool, String> {
@@ -795,6 +1070,15 @@ pub async fn restore_backup(
 #[tauri::command]
 pub async fn delete_backup(
     state: State<'_, AppState>,
+    server_id: String,
+    backup_id: String,
+    file_name: String,
+) -> Result<bool, String> {
+    core_delete_backup(state.inner(), server_id, backup_id, file_name).await
+}
+
+pub(crate) async fn core_delete_backup(
+    state: &AppState,
     server_id: String,
     backup_id: String,
     file_name: String,
@@ -1349,7 +1633,9 @@ pub async fn confirm_app_shutdown(
         "[Shutdown] User confirmed application exit. Terminating all servers and tunnels..."
     );
     state.lifecycle.stop_all();
+    state.sleep_proxy.stop_all();
     state.portal_manager.stop_all();
+    state.web_server.stop();
     app.exit(0);
     Ok(true)
 }
@@ -1540,6 +1826,13 @@ fn find_cached_player_uuid(sdir: &std::path::Path, player_name: &str) -> Option<
 #[tauri::command]
 pub async fn get_server_player_data(
     state: State<'_, AppState>,
+    server_id: String,
+) -> Result<ServerPlayerData, String> {
+    core_get_server_player_data(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_get_server_player_data(
+    state: &AppState,
     server_id: String,
 ) -> Result<ServerPlayerData, String> {
     let server = state
@@ -1897,6 +2190,14 @@ pub async fn toggle_server_whitelist(
     server_id: String,
     enabled: bool,
 ) -> Result<bool, String> {
+    core_toggle_server_whitelist(state.inner(), server_id, enabled).await
+}
+
+pub(crate) async fn core_toggle_server_whitelist(
+    state: &AppState,
+    server_id: String,
+    enabled: bool,
+) -> Result<bool, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -1945,6 +2246,14 @@ pub async fn toggle_server_whitelist(
 #[tauri::command]
 pub async fn add_server_whitelist(
     state: State<'_, AppState>,
+    server_id: String,
+    player_name: String,
+) -> Result<bool, String> {
+    core_add_server_whitelist(state.inner(), server_id, player_name).await
+}
+
+pub(crate) async fn core_add_server_whitelist(
+    state: &AppState,
     server_id: String,
     player_name: String,
 ) -> Result<bool, String> {
@@ -2007,6 +2316,14 @@ pub async fn remove_server_whitelist(
     server_id: String,
     player_name: String,
 ) -> Result<bool, String> {
+    core_remove_server_whitelist(state.inner(), server_id, player_name).await
+}
+
+pub(crate) async fn core_remove_server_whitelist(
+    state: &AppState,
+    server_id: String,
+    player_name: String,
+) -> Result<bool, String> {
     let clean_name = player_name.trim();
     let server = state
         .db
@@ -2047,6 +2364,15 @@ pub async fn remove_server_whitelist(
 #[tauri::command]
 pub async fn add_server_op(
     state: State<'_, AppState>,
+    server_id: String,
+    player_name: String,
+    level: Option<u8>,
+) -> Result<bool, String> {
+    core_add_server_op(state.inner(), server_id, player_name, level).await
+}
+
+pub(crate) async fn core_add_server_op(
+    state: &AppState,
     server_id: String,
     player_name: String,
     level: Option<u8>,
@@ -2111,6 +2437,14 @@ pub async fn remove_server_op(
     server_id: String,
     player_name: String,
 ) -> Result<bool, String> {
+    core_remove_server_op(state.inner(), server_id, player_name).await
+}
+
+pub(crate) async fn core_remove_server_op(
+    state: &AppState,
+    server_id: String,
+    player_name: String,
+) -> Result<bool, String> {
     let clean_name = player_name.trim();
     let server = state
         .db
@@ -2150,6 +2484,15 @@ pub async fn remove_server_op(
 #[tauri::command]
 pub async fn ban_server_player(
     state: State<'_, AppState>,
+    server_id: String,
+    player_name: String,
+    reason: Option<String>,
+) -> Result<bool, String> {
+    core_ban_server_player(state.inner(), server_id, player_name, reason).await
+}
+
+pub(crate) async fn core_ban_server_player(
+    state: &AppState,
     server_id: String,
     player_name: String,
     reason: Option<String>,
@@ -2217,6 +2560,14 @@ pub async fn unban_server_player(
     server_id: String,
     player_name: String,
 ) -> Result<bool, String> {
+    core_unban_server_player(state.inner(), server_id, player_name).await
+}
+
+pub(crate) async fn core_unban_server_player(
+    state: &AppState,
+    server_id: String,
+    player_name: String,
+) -> Result<bool, String> {
     let clean_name = player_name.trim();
     let server = state
         .db
@@ -2260,6 +2611,15 @@ pub async fn kick_server_player(
     player_name: String,
     reason: Option<String>,
 ) -> Result<bool, String> {
+    core_kick_server_player(state.inner(), server_id, player_name, reason).await
+}
+
+pub(crate) async fn core_kick_server_player(
+    state: &AppState,
+    server_id: String,
+    player_name: String,
+    reason: Option<String>,
+) -> Result<bool, String> {
     let clean_name = player_name.trim();
     let server = state
         .db
@@ -2287,6 +2647,13 @@ pub async fn kick_server_player(
 #[tauri::command]
 pub async fn get_world_info(
     state: State<'_, AppState>,
+    server_id: String,
+) -> Result<WorldDetails, String> {
+    core_get_world_info(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_get_world_info(
+    state: &AppState,
     server_id: String,
 ) -> Result<WorldDetails, String> {
     let server = state
@@ -2374,6 +2741,14 @@ pub async fn get_world_info(
 #[tauri::command]
 pub async fn reset_dimension(
     state: State<'_, AppState>,
+    server_id: String,
+    dimension: String,
+) -> Result<bool, String> {
+    core_reset_dimension(state.inner(), server_id, dimension).await
+}
+
+pub(crate) async fn core_reset_dimension(
+    state: &AppState,
     server_id: String,
     dimension: String,
 ) -> Result<bool, String> {
@@ -2601,6 +2976,14 @@ pub async fn list_server_dir(
     server_id: String,
     relative_dir: Option<String>,
 ) -> Result<Vec<FileEntry>, String> {
+    core_list_server_dir(state.inner(), server_id, relative_dir).await
+}
+
+pub(crate) async fn core_list_server_dir(
+    state: &AppState,
+    server_id: String,
+    relative_dir: Option<String>,
+) -> Result<Vec<FileEntry>, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -2680,6 +3063,14 @@ pub async fn read_text_file(
     server_id: String,
     relative_path: String,
 ) -> Result<String, String> {
+    core_read_text_file(state.inner(), server_id, relative_path).await
+}
+
+pub(crate) async fn core_read_text_file(
+    state: &AppState,
+    server_id: String,
+    relative_path: String,
+) -> Result<String, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -2709,6 +3100,15 @@ pub async fn save_text_file(
     relative_path: String,
     content: String,
 ) -> Result<bool, String> {
+    core_save_text_file(state.inner(), server_id, relative_path, content).await
+}
+
+pub(crate) async fn core_save_text_file(
+    state: &AppState,
+    server_id: String,
+    relative_path: String,
+    content: String,
+) -> Result<bool, String> {
     let server = state
         .db
         .get_server(&server_id)
@@ -2730,6 +3130,14 @@ pub async fn save_text_file(
 #[tauri::command]
 pub async fn delete_server_path(
     state: State<'_, AppState>,
+    server_id: String,
+    relative_path: String,
+) -> Result<bool, String> {
+    core_delete_server_path(state.inner(), server_id, relative_path).await
+}
+
+pub(crate) async fn core_delete_server_path(
+    state: &AppState,
     server_id: String,
     relative_path: String,
 ) -> Result<bool, String> {
@@ -2760,6 +3168,14 @@ pub async fn delete_server_path(
 #[tauri::command]
 pub async fn create_server_folder(
     state: State<'_, AppState>,
+    server_id: String,
+    relative_path: String,
+) -> Result<bool, String> {
+    core_create_server_folder(state.inner(), server_id, relative_path).await
+}
+
+pub(crate) async fn core_create_server_folder(
+    state: &AppState,
     server_id: String,
     relative_path: String,
 ) -> Result<bool, String> {
@@ -2880,13 +3296,1083 @@ pub async fn install_app_update(
 
     if result.will_exit_app {
         let app_clone = app.clone();
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             app_clone.exit(0);
         });
     }
 
     Ok(result)
+}
+
+// =============================================================================
+// Phase 1: Crash Triage Actions & Cron-Style Task Chains
+// =============================================================================
+
+#[tauri::command]
+pub async fn disable_mod_and_restart(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    jar_file_name: String,
+) -> Result<bool, String> {
+    core_disable_mod_and_restart(&app, state.inner(), server_id, jar_file_name).await
+}
+
+pub(crate) async fn core_disable_mod_and_restart(
+    app: &AppHandle,
+    state: &AppState,
+    server_id: String,
+    jar_file_name: String,
+) -> Result<bool, String> {
+    SecurityPolicy::validate_file_name(&jar_file_name).map_err(|e| e.to_string())?;
+    let server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server profile not found".to_string())?;
+    let dir = PathBuf::from(&server.server_dir);
+
+    let items = ExtensionManager::list_installed(&dir, &server.server_type).map_err(|e| e.to_string())?;
+    let matched = items
+        .into_iter()
+        .find(|item| item.file_name.eq_ignore_ascii_case(&jar_file_name))
+        .ok_or_else(|| format!("Extension '{}' not found in server directory", jar_file_name))?;
+
+    if matched.enabled {
+        ExtensionManager::toggle_extension(&dir, &server.server_type, &matched.file_name)
+            .map_err(|e| e.to_string())?;
+        let _ = state.db.record_operation(
+            Some(&server_id),
+            "disable_crashed_mod",
+            &format!("Disabled '{}' after crash triage and restarted", matched.file_name),
+            true,
+        );
+    }
+
+    state.lifecycle.clear_crash_state(&server_id);
+    state
+        .lifecycle
+        .restart_server_async(app.clone(), &server)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn get_latest_crash(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Option<ServerCrashEvent>, String> {
+    Ok(state.lifecycle.get_latest_crash(&server_id))
+}
+
+#[tauri::command]
+pub async fn get_latest_triage(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Option<CrashTriageResult>, String> {
+    Ok(state.lifecycle.get_latest_triage(&server_id))
+}
+
+#[tauri::command]
+pub async fn list_task_chains(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Vec<TaskChain>, String> {
+    state
+        .db
+        .list_task_chains(&server_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_task_chain(
+    state: State<'_, AppState>,
+    req: CreateTaskChainRequest,
+) -> Result<TaskChain, String> {
+    state
+        .scheduler
+        .create_chain(req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_task_chain(
+    state: State<'_, AppState>,
+    chain: TaskChain,
+) -> Result<TaskChain, String> {
+    state
+        .scheduler
+        .update_chain(chain)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn toggle_task_chain(
+    state: State<'_, AppState>,
+    chain_id: String,
+    enabled: bool,
+) -> Result<TaskChain, String> {
+    state
+        .scheduler
+        .toggle_chain(&chain_id, enabled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_task_chain(
+    state: State<'_, AppState>,
+    chain_id: String,
+) -> Result<bool, String> {
+    state
+        .scheduler
+        .delete_chain(&chain_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn run_task_chain_now(
+    state: State<'_, AppState>,
+    chain_id: String,
+) -> Result<bool, String> {
+    state
+        .scheduler
+        .execute_chain_by_id(&chain_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+// =============================================================================
+// Phase 2: Auto-Sleep / Wake-on-Join & Live Telemetry Channels
+// =============================================================================
+
+#[tauri::command]
+pub async fn put_server_to_sleep(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<bool, String> {
+    state
+        .lifecycle
+        .put_server_to_sleep(&server_id, Some(app))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn wake_server_from_sleep(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<bool, String> {
+    state
+        .lifecycle
+        .wake_server_from_sleep(&server_id, Some(app))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn subscribe_server_telemetry(
+    state: State<'_, AppState>,
+    server_id: String,
+    on_event: Channel<ServerTelemetryPoint>,
+) -> Result<bool, String> {
+    state
+        .telemetry
+        .add_channel_subscriber(&server_id, on_event);
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn get_telemetry_history(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<Vec<ServerTelemetryPoint>, String> {
+    Ok(state.telemetry.get_history(&server_id))
+}
+
+#[tauri::command]
+pub async fn get_system_memory_info(state: State<'_, AppState>) -> Result<SystemMemoryInfo, String> {
+    Ok(state.telemetry.get_system_memory_info())
+}
+
+#[tauri::command]
+pub async fn trigger_tps_probe(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<bool, String> {
+    let server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+    let cmd = match server.server_type {
+        ServerType::Paper | ServerType::Purpur | ServerType::Spigot => "tps",
+        ServerType::Velocity => "velocity plugins",
+        _ => "list",
+    };
+    state
+        .lifecycle
+        .send_command(&server_id, cmd)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+// =============================================================================
+// Phase 3: Embedded LAN Web Dashboard, RBAC Users & Grouped Proxy Stacks
+// =============================================================================
+
+#[tauri::command]
+pub async fn get_web_dashboard_status(
+    state: State<'_, AppState>,
+) -> Result<WebDashboardStatus, String> {
+    let addrs = get_network_addresses().await.ok();
+    let lan_ip = addrs.and_then(|a| a.lan_ip);
+    Ok(state.web_server.status(lan_ip.as_deref()))
+}
+
+#[tauri::command]
+pub async fn update_web_dashboard_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: WebDashboardConfig,
+) -> Result<WebDashboardStatus, String> {
+    if config.enabled {
+        let user_count = state.db.count_web_users().map_err(|e| e.to_string())?;
+        if user_count == 0 {
+            return Err(
+                "Please create at least one Web Dashboard Admin user before enabling remote access."
+                    .to_string(),
+            );
+        }
+    }
+
+    state
+        .web_server
+        .save_config(&config)
+        .map_err(|e| e.to_string())?;
+
+    if config.enabled {
+        let handler = make_web_invoke_handler(state.inner().clone(), app.clone());
+        state
+            .web_server
+            .start(config, app, handler)
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        state.web_server.stop();
+    }
+
+    let addrs = get_network_addresses().await.ok();
+    let lan_ip = addrs.and_then(|a| a.lan_ip);
+    Ok(state.web_server.status(lan_ip.as_deref()))
+}
+
+#[tauri::command]
+pub async fn list_web_users(state: State<'_, AppState>) -> Result<Vec<WebUserPublic>, String> {
+    state.db.list_web_users().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn create_web_user(
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+    role: WebRole,
+) -> Result<WebUserPublic, String> {
+    let clean_user = username.trim().to_string();
+    if clean_user.len() < 2 || clean_user.len() > 32 {
+        return Err("Username must be between 2 and 32 characters".to_string());
+    }
+    if !clean_user
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("Username can only contain letters, numbers, '-' and '_'".to_string());
+    }
+    if password.len() < 6 {
+        return Err("Password must be at least 6 characters".to_string());
+    }
+    if state
+        .db
+        .get_web_user_by_username(&clean_user)
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        return Err(format!("User '{}' already exists", clean_user));
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().timestamp();
+    let (hash, salt) = hash_password_salted(&password);
+    state
+        .db
+        .insert_web_user(&id, &clean_user, &hash, &salt, role, now)
+        .map_err(|e| e.to_string())?;
+
+    Ok(WebUserPublic {
+        id,
+        username: clean_user,
+        role,
+        created_at: now,
+    })
+}
+
+#[tauri::command]
+pub async fn update_web_user_role(
+    state: State<'_, AppState>,
+    user_id: String,
+    role: WebRole,
+) -> Result<bool, String> {
+    state
+        .db
+        .update_web_user_role(&user_id, role)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn reset_web_user_password(
+    state: State<'_, AppState>,
+    user_id: String,
+    new_password: String,
+) -> Result<bool, String> {
+    if new_password.len() < 6 {
+        return Err("Password must be at least 6 characters".to_string());
+    }
+    let (hash, salt) = hash_password_salted(&new_password);
+    state
+        .db
+        .update_web_user_password(&user_id, &hash, &salt)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn delete_web_user(
+    state: State<'_, AppState>,
+    user_id: String,
+) -> Result<bool, String> {
+    let users = state.db.list_web_users().map_err(|e| e.to_string())?;
+    let target = users.iter().find(|u| u.id == user_id);
+    if let Some(u) = target {
+        if u.role == WebRole::Admin {
+            let admin_count = users.iter().filter(|x| x.role == WebRole::Admin).count();
+            if admin_count <= 1 && state.web_server.is_running() {
+                return Err(
+                    "Cannot delete the only Admin user while Web Dashboard is active.".to_string(),
+                );
+            }
+        }
+    }
+    state
+        .db
+        .delete_web_user(&user_id)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn start_server_stack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<String>, String> {
+    core_start_server_stack(&app, state.inner(), group_id).await
+}
+
+pub(crate) async fn core_start_server_stack(
+    app: &AppHandle,
+    state: &AppState,
+    group_id: String,
+) -> Result<Vec<String>, String> {
+    let mut members = state
+        .db
+        .list_servers_by_group(&group_id)
+        .map_err(|e| e.to_string())?;
+    if members.is_empty() {
+        return Err(format!("No servers found in stack '{}'", group_id));
+    }
+
+    // Start backend servers first so proxy joins clean backends
+    members.sort_by_key(|s| {
+        let is_proxy = s.stack_role.as_deref() == Some("proxy")
+            || matches!(s.server_type, ServerType::Velocity | ServerType::BungeeCord);
+        if is_proxy { 1 } else { 0 }
+    });
+
+    let running = state.lifecycle.get_running_server_ids();
+    let mut started = Vec::new();
+    let mut errors = Vec::new();
+
+    for member in members {
+        if running.contains(&member.id) {
+            continue;
+        }
+        match state.lifecycle.start_server(app.clone(), &member) {
+            Ok(()) => started.push(member.id),
+            Err(e) => errors.push(format!("{}: {}", member.name, e)),
+        }
+    }
+
+    if !errors.is_empty() && started.is_empty() {
+        return Err(format!("Failed starting stack: {}", errors.join("; ")));
+    }
+    Ok(started)
+}
+
+#[tauri::command]
+pub async fn stop_server_stack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    group_id: String,
+) -> Result<Vec<String>, String> {
+    core_stop_server_stack(&app, state.inner(), group_id).await
+}
+
+pub(crate) async fn core_stop_server_stack(
+    app: &AppHandle,
+    state: &AppState,
+    group_id: String,
+) -> Result<Vec<String>, String> {
+    let mut members = state
+        .db
+        .list_servers_by_group(&group_id)
+        .map_err(|e| e.to_string())?;
+    if members.is_empty() {
+        return Err(format!("No servers found in stack '{}'", group_id));
+    }
+
+    // Stop proxy first before stopping backend instances
+    members.sort_by_key(|s| {
+        let is_proxy = s.stack_role.as_deref() == Some("proxy")
+            || matches!(s.server_type, ServerType::Velocity | ServerType::BungeeCord);
+        if is_proxy { 0 } else { 1 }
+    });
+
+    let mut stopped = Vec::new();
+    for member in members {
+        if state.lifecycle.stop_server(&member.id).is_ok() {
+            stopped.push(member.id.clone());
+        }
+        state.portal_manager.stop_tunnel(&member.id, Some(app));
+    }
+    Ok(stopped)
+}
+
+#[tauri::command]
+pub async fn update_server_group(
+    state: State<'_, AppState>,
+    server_id: String,
+    group_id: Option<String>,
+    group_name: Option<String>,
+    stack_role: Option<String>,
+) -> Result<ServerProfile, String> {
+    core_update_server_group(state.inner(), server_id, group_id, group_name, stack_role).await
+}
+
+pub(crate) async fn core_update_server_group(
+    state: &AppState,
+    server_id: String,
+    group_id: Option<String>,
+    group_name: Option<String>,
+    stack_role: Option<String>,
+) -> Result<ServerProfile, String> {
+    let mut profile = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+
+    let clean_gid = group_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let clean_gname = group_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let clean_role = stack_role
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| s == "proxy" || s == "backend");
+
+    profile.group_id = clean_gid;
+    profile.group_name = clean_gname;
+    profile.stack_role = clean_role;
+    profile.updated_at = chrono::Utc::now().timestamp();
+
+    state
+        .db
+        .update_server(&profile)
+        .map_err(|e| e.to_string())?;
+    Ok(profile)
+}
+
+// =============================================================================
+// LAN Web Dashboard Command Bridge Dispatcher
+// =============================================================================
+
+fn arg_val<'a>(args: &'a serde_json::Value, camel: &str, snake: &str) -> Option<&'a serde_json::Value> {
+    args.get(camel).or_else(|| args.get(snake))
+}
+
+fn req_str(args: &serde_json::Value, camel: &str, snake: &str) -> Result<String, String> {
+    arg_val(args, camel, snake)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("Missing parameter '{}'", camel))
+}
+
+pub fn make_web_invoke_handler(state: AppState, app: AppHandle) -> WebInvokeHandler {
+    Arc::new(move |command, args| {
+        let st = state.clone();
+        let a = app.clone();
+        Box::pin(async move { dispatch_web_command(&st, &a, &command, args).await })
+    })
+}
+
+pub(crate) async fn dispatch_web_command(
+    state: &AppState,
+    app: &AppHandle,
+    command: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    fn to_val<T: serde::Serialize>(v: T) -> Result<serde_json::Value, String> {
+        serde_json::to_value(v).map_err(|e| e.to_string())
+    }
+
+    match command {
+        // Servers & Stacks
+        "list_servers" => to_val(state.db.list_servers().map_err(|e| e.to_string())?),
+        "get_server" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.db.get_server(&sid).map_err(|e| e.to_string())?)
+        }
+        "create_server" => {
+            let req_v = arg_val(&args, "req", "req").cloned().ok_or("Missing req")?;
+            let req: CreateServerRequest = serde_json::from_value(req_v).map_err(|e| e.to_string())?;
+            to_val(core_create_server(state, req).await?)
+        }
+        "update_server_profile" => {
+            let prof_v = arg_val(&args, "profile", "profile").cloned().ok_or("Missing profile")?;
+            let profile: ServerProfile = serde_json::from_value(prof_v).map_err(|e| e.to_string())?;
+            to_val(core_update_server_profile(state, profile).await?)
+        }
+        "delete_server" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let del = arg_val(&args, "deleteFiles", "delete_files")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            to_val(core_delete_server(state, sid, del).await?)
+        }
+        "update_server_group" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let gid = arg_val(&args, "groupId", "group_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let gname = arg_val(&args, "groupName", "group_name").and_then(|v| v.as_str()).map(|s| s.to_string());
+            let role = arg_val(&args, "stackRole", "stack_role").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(core_update_server_group(state, sid, gid, gname, role).await?)
+        }
+        "start_server_stack" => {
+            let gid = req_str(&args, "groupId", "group_id")?;
+            to_val(core_start_server_stack(app, state, gid).await?)
+        }
+        "stop_server_stack" => {
+            let gid = req_str(&args, "groupId", "group_id")?;
+            to_val(core_stop_server_stack(app, state, gid).await?)
+        }
+
+        // Lifecycle, Telemetry, Sleep & Watchdog
+        "start_server" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_start_server(app, state, sid).await?)
+        }
+        "stop_server" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_stop_server(app, state, sid).await?)
+        }
+        "restart_server" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_restart_server(app, state, sid).await?)
+        }
+        "send_console_command" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let cmd = req_str(&args, "command", "command")?;
+            state.lifecycle.send_command(&sid, &cmd).map_err(|e| e.to_string())?;
+            to_val(true)
+        }
+        "get_server_status" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let srv = state
+                .db
+                .get_server(&sid)
+                .map_err(|e| e.to_string())?
+                .ok_or("Server not found")?;
+            to_val(state.lifecycle.get_status(&sid, srv.port))
+        }
+        "get_server_logs" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.lifecycle.get_logs(&sid))
+        }
+        "get_telemetry_history" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.telemetry.get_history(&sid))
+        }
+        "get_system_memory_info" => to_val(state.telemetry.get_system_memory_info()),
+        "trigger_tps_probe" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let srv = state.db.get_server(&sid).map_err(|e| e.to_string())?.ok_or("Server not found")?;
+            let cmd = match srv.server_type {
+                ServerType::Paper | ServerType::Purpur | ServerType::Spigot => "tps",
+                ServerType::Velocity => "velocity plugins",
+                _ => "list",
+            };
+            state.lifecycle.send_command(&sid, cmd).map_err(|e| e.to_string())?;
+            to_val(true)
+        }
+        "put_server_to_sleep" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            state.lifecycle.put_server_to_sleep(&sid, Some(app.clone())).await.map_err(|e| e.to_string())?;
+            to_val(true)
+        }
+        "wake_server_from_sleep" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            state.lifecycle.wake_server_from_sleep(&sid, Some(app.clone())).await.map_err(|e| e.to_string())?;
+            to_val(true)
+        }
+        "disable_mod_and_restart" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let jar = req_str(&args, "jarFileName", "jar_file_name")?;
+            to_val(core_disable_mod_and_restart(app, state, sid, jar).await?)
+        }
+        "get_latest_crash" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.lifecycle.get_latest_crash(&sid))
+        }
+        "get_latest_triage" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.lifecycle.get_latest_triage(&sid))
+        }
+
+        // Cron Task Chains
+        "list_task_chains" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.db.list_task_chains(&sid).map_err(|e| e.to_string())?)
+        }
+        "create_task_chain" => {
+            let req_v = arg_val(&args, "req", "req").cloned().ok_or("Missing req")?;
+            let req: CreateTaskChainRequest = serde_json::from_value(req_v).map_err(|e| e.to_string())?;
+            to_val(state.scheduler.create_chain(req).await.map_err(|e| e.to_string())?)
+        }
+        "update_task_chain" => {
+            let ch_v = arg_val(&args, "chain", "chain").cloned().ok_or("Missing chain")?;
+            let ch: TaskChain = serde_json::from_value(ch_v).map_err(|e| e.to_string())?;
+            to_val(state.scheduler.update_chain(ch).await.map_err(|e| e.to_string())?)
+        }
+        "toggle_task_chain" => {
+            let cid = req_str(&args, "chainId", "chain_id")?;
+            let en = arg_val(&args, "enabled", "enabled").and_then(|v| v.as_bool()).ok_or("Missing enabled")?;
+            to_val(state.scheduler.toggle_chain(&cid, en).await.map_err(|e| e.to_string())?)
+        }
+        "delete_task_chain" => {
+            let cid = req_str(&args, "chainId", "chain_id")?;
+            to_val(state.scheduler.delete_chain(&cid).await.map_err(|e| e.to_string())?)
+        }
+        "run_task_chain_now" => {
+            let cid = req_str(&args, "chainId", "chain_id")?;
+            state.scheduler.execute_chain_by_id(&cid).await.map_err(|e| e.to_string())?;
+            to_val(true)
+        }
+
+        // Config, Extensions & Backups
+        "get_server_config" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_get_server_config(state, sid).await?)
+        }
+        "propose_server_config" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let upd: BTreeMap<String, String> = serde_json::from_value(arg_val(&args, "updates", "updates").cloned().unwrap_or(json!({}))).map_err(|e| e.to_string())?;
+            to_val(core_propose_server_config(state, sid, upd).await?)
+        }
+        "apply_server_config" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let upd: BTreeMap<String, String> = serde_json::from_value(arg_val(&args, "updates", "updates").cloned().unwrap_or(json!({}))).map_err(|e| e.to_string())?;
+            to_val(core_apply_server_config(state, sid, upd).await?)
+        }
+        "read_raw_config" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            to_val(core_read_raw_config(state, sid, fnm).await?)
+        }
+        "write_raw_config" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            let cnt = req_str(&args, "content", "content")?;
+            to_val(core_write_raw_config(state, sid, fnm, cnt).await?)
+        }
+        "list_extensions" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_list_extensions(state, sid).await?)
+        }
+        "toggle_extension" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            to_val(core_toggle_extension(state, sid, fnm).await?)
+        }
+        "remove_extension" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            to_val(core_remove_extension(state, sid, fnm).await?)
+        }
+        "install_modrinth_extension" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let url = req_str(&args, "versionFileUrl", "version_file_url")?;
+            let fnm = req_str(&args, "filename", "filename")?;
+            let sha = arg_val(&args, "sha512", "sha512").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(core_install_modrinth_extension(state, sid, url, fnm, sha).await?)
+        }
+        "list_backups" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_list_backups(state, sid).await?)
+        }
+        "create_backup" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let desc = req_str(&args, "description", "description")?;
+            to_val(core_create_backup(state, sid, desc).await?)
+        }
+        "restore_backup" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            to_val(core_restore_backup(state, sid, fnm).await?)
+        }
+        "delete_backup" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let bid = req_str(&args, "backupId", "backup_id")?;
+            let fnm = req_str(&args, "fileName", "file_name")?;
+            to_val(core_delete_backup(state, sid, bid, fnm).await?)
+        }
+
+        // Players, Worlds, Files, Operations & Portal
+        "list_operations" => {
+            let sid = arg_val(&args, "serverId", "server_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(state.db.list_operations(sid.as_deref()).map_err(|e| e.to_string())?)
+        }
+        "get_network_addresses" => to_val(get_network_addresses().await?),
+        "detect_java_runtimes" => to_val(JavaManager::detect_all_runtimes()),
+        "get_minecraft_versions" => {
+            let force = arg_val(&args, "forceRefresh", "force_refresh").and_then(|v| v.as_bool()).unwrap_or(false);
+            to_val(state.software_manager.get_version_manifest(force).await.map_err(|e| e.to_string())?)
+        }
+        "get_minecraft_required_java" => {
+            let ver = req_str(&args, "mcVersion", "mc_version")?;
+            to_val(state.software_manager.get_required_java_version(&ver).await.map_err(|e| e.to_string())?)
+        }
+        "start_portal_tunnel" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let srv = state.db.get_server(&sid).map_err(|e| e.to_string())?.ok_or("Server not found")?;
+            to_val(state.portal_manager.start_tunnel(app.clone(), &srv).map_err(|e| e.to_string())?)
+        }
+        "stop_portal_tunnel" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.portal_manager.stop_tunnel(&sid, Some(app)))
+        }
+        "get_portal_status" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let srv = state.db.get_server(&sid).map_err(|e| e.to_string())?.ok_or("Server not found")?;
+            let port = PortalManager::resolve_server_port(&srv);
+            to_val(state.portal_manager.get_status(&sid, port))
+        }
+        "get_portal_logs" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(state.portal_manager.get_logs(&sid))
+        }
+        "verify_portal_connectivity" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let srv = state.db.get_server(&sid).map_err(|e| e.to_string())?.ok_or("Server not found")?;
+            to_val(state.portal_manager.verify_connectivity_for_server(app.clone(), &srv).map_err(|e| e.to_string())?)
+        }
+        "get_server_player_data" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_get_server_player_data(state, sid).await?)
+        }
+        "toggle_server_whitelist" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let en = arg_val(&args, "enabled", "enabled").and_then(|v| v.as_bool()).ok_or("Missing enabled")?;
+            to_val(core_toggle_server_whitelist(state, sid, en).await?)
+        }
+        "add_server_whitelist" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            to_val(core_add_server_whitelist(state, sid, pn).await?)
+        }
+        "remove_server_whitelist" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            to_val(core_remove_server_whitelist(state, sid, pn).await?)
+        }
+        "add_server_op" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            let lvl = arg_val(&args, "level", "level").and_then(|v| v.as_u64()).map(|n| n as u8);
+            to_val(core_add_server_op(state, sid, pn, lvl).await?)
+        }
+        "remove_server_op" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            to_val(core_remove_server_op(state, sid, pn).await?)
+        }
+        "ban_server_player" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            let rsn = arg_val(&args, "reason", "reason").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(core_ban_server_player(state, sid, pn, rsn).await?)
+        }
+        "unban_server_player" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            to_val(core_unban_server_player(state, sid, pn).await?)
+        }
+        "kick_server_player" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let pn = req_str(&args, "playerName", "player_name")?;
+            let rsn = arg_val(&args, "reason", "reason").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(core_kick_server_player(state, sid, pn, rsn).await?)
+        }
+        "get_world_info" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_get_world_info(state, sid).await?)
+        }
+        "reset_dimension" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let dim = req_str(&args, "dimension", "dimension")?;
+            to_val(core_reset_dimension(state, sid, dim).await?)
+        }
+        "list_server_dir" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let rel = arg_val(&args, "relativeDir", "relative_dir").and_then(|v| v.as_str()).map(|s| s.to_string());
+            to_val(core_list_server_dir(state, sid, rel).await?)
+        }
+        "read_text_file" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let rel = req_str(&args, "relativePath", "relative_path")?;
+            to_val(core_read_text_file(state, sid, rel).await?)
+        }
+        "save_text_file" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let rel = req_str(&args, "relativePath", "relative_path")?;
+            let cnt = req_str(&args, "content", "content")?;
+            to_val(core_save_text_file(state, sid, rel, cnt).await?)
+        }
+        "delete_server_path" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let rel = req_str(&args, "relativePath", "relative_path")?;
+            to_val(core_delete_server_path(state, sid, rel).await?)
+        }
+        "create_server_folder" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let rel = req_str(&args, "relativePath", "relative_path")?;
+            to_val(core_create_server_folder(state, sid, rel).await?)
+        }
+
+        // Final Polish: Backup Retention, GeyserMC Crossplay & Tray Service Status
+        "prune_server_backups" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_prune_server_backups(state, sid).await?)
+        }
+        "update_backup_retention" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let max_c = arg_val(&args, "maxCount", "max_count")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u32);
+            let max_d = arg_val(&args, "maxDays", "max_days")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u32);
+            let prune_now = arg_val(&args, "pruneNow", "prune_now").and_then(|v| v.as_bool());
+            to_val(core_update_backup_retention(state, sid, max_c, max_d, prune_now).await?)
+        }
+        "get_geyser_status" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            to_val(core_get_geyser_status(state, sid).await?)
+        }
+        "toggle_geyser_crossplay" => {
+            let sid = req_str(&args, "serverId", "server_id")?;
+            let enable = arg_val(&args, "enable", "enable")
+                .and_then(|v| v.as_bool())
+                .ok_or("Missing 'enable'")?;
+            let force_update =
+                arg_val(&args, "forceUpdate", "force_update").and_then(|v| v.as_bool());
+            to_val(core_toggle_geyser_crossplay(state, sid, enable, force_update).await?)
+        }
+        "get_background_service_status" => {
+            to_val(core_get_background_service_status(state).await?)
+        }
+
+        other => Err(format!("Unsupported web command '{}'", other)),
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Final Polish Commands: GeyserMC + Floodgate Crossplay & Background Tray Service
+// -----------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn get_geyser_status(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> Result<crate::models::GeyserCrossplayStatus, String> {
+    core_get_geyser_status(state.inner(), server_id).await
+}
+
+pub(crate) async fn core_get_geyser_status(
+    state: &AppState,
+    server_id: String,
+) -> Result<crate::models::GeyserCrossplayStatus, String> {
+    let server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+    let is_running = matches!(
+        state.lifecycle.get_status(&server_id, server.port).state,
+        ServerStatusState::Running | ServerStatusState::Starting
+    );
+    let raw_dir = server
+        .server_dir
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&server.server_dir);
+    Ok(ExtensionManager::get_geyser_status(
+        Path::new(raw_dir),
+        &server,
+        is_running,
+    ))
+}
+
+#[tauri::command]
+pub async fn toggle_geyser_crossplay(
+    state: State<'_, AppState>,
+    server_id: String,
+    enable: bool,
+    force_update: Option<bool>,
+) -> Result<crate::models::GeyserCrossplayStatus, String> {
+    core_toggle_geyser_crossplay(state.inner(), server_id, enable, force_update).await
+}
+
+pub(crate) async fn core_toggle_geyser_crossplay(
+    state: &AppState,
+    server_id: String,
+    enable: bool,
+    force_update: Option<bool>,
+) -> Result<crate::models::GeyserCrossplayStatus, String> {
+    let server = state
+        .db
+        .get_server(&server_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Server not found".to_string())?;
+    let is_running = matches!(
+        state.lifecycle.get_status(&server_id, server.port).state,
+        ServerStatusState::Running | ServerStatusState::Starting
+    );
+    let raw_dir = server
+        .server_dir
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&server.server_dir);
+    let res = ExtensionManager::set_geyser_crossplay(
+        Path::new(raw_dir),
+        &server,
+        enable,
+        force_update.unwrap_or(false),
+        is_running,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let _ = state.db.record_operation(
+        Some(&server_id),
+        "bedrock_crossplay",
+        &format!(
+            "{} GeyserMC + Floodgate Bedrock crossplay ({})",
+            if enable { "Enabled" } else { "Disabled" },
+            res.platform_label
+        ),
+        true,
+    );
+
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn get_background_service_status(
+    state: State<'_, AppState>,
+) -> Result<crate::models::BackgroundServiceStatus, String> {
+    core_get_background_service_status(state.inner()).await
+}
+
+pub(crate) async fn core_get_background_service_status(
+    state: &AppState,
+) -> Result<crate::models::BackgroundServiceStatus, String> {
+    Ok(crate::models::BackgroundServiceStatus {
+        close_behavior: crate::load_tray_close_behavior(&state.db),
+        start_minimized: crate::load_start_minimized(&state.db),
+        launch_at_login: crate::autostart::is_launch_at_login_enabled(),
+        launch_at_login_supported: crate::autostart::is_launch_at_login_supported(),
+        tray_supported: true,
+        active_servers_count: state.lifecycle.get_running_server_ids().len(),
+        active_sleepers_count: state.sleep_proxy.count(),
+        active_tunnels_count: state.portal_manager.get_running_tunnel_ids().len(),
+        web_dashboard_running: state.web_server.is_running(),
+    })
+}
+
+#[tauri::command]
+pub async fn update_background_service_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: crate::models::BackgroundServiceConfig,
+) -> Result<crate::models::BackgroundServiceStatus, String> {
+    let behavior_str = match config.close_behavior {
+        crate::models::TrayCloseBehavior::TrayWhenActive => "tray_when_active",
+        crate::models::TrayCloseBehavior::AlwaysTray => "always_tray",
+        crate::models::TrayCloseBehavior::Ask => "ask",
+    };
+    state
+        .db
+        .set_setting("tray_close_behavior", behavior_str)
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .set_setting(
+            "tray_start_minimized",
+            if config.start_minimized { "true" } else { "false" },
+        )
+        .map_err(|e| e.to_string())?;
+
+    let current_login = crate::autostart::is_launch_at_login_enabled();
+    if config.launch_at_login != current_login {
+        crate::autostart::set_launch_at_login(config.launch_at_login).map_err(|e| e.to_string())?;
+    }
+
+    crate::refresh_tray_tooltip(&app, state.inner());
+    core_get_background_service_status(state.inner()).await
+}
+
+#[tauri::command]
+pub async fn minimize_to_tray(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    crate::refresh_tray_tooltip(&app, state.inner());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+        Ok(true)
+    } else {
+        Err("Main window handle not found".to_string())
+    }
 }
 
 #[cfg(test)]

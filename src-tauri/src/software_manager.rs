@@ -107,8 +107,10 @@ impl SoftwareProviderManager {
             ServerType::NeoForge => self.resolve_neoforge_build(mc_version).await,
             ServerType::Forge => self.resolve_forge_build(mc_version).await,
             ServerType::Quilt => self.resolve_quilt_build(mc_version).await,
+            ServerType::Velocity => self.resolve_velocity_build(mc_version).await,
+            ServerType::BungeeCord => self.resolve_bungeecord_build(mc_version).await,
             ServerType::Spigot | ServerType::Arclight => Err(anyhow!(
-                "Provider {:?} does not offer direct automated downloads; please choose Paper, Vanilla, Fabric, NeoForge, Forge, or Quilt.",
+                "Provider {:?} does not offer direct automated downloads; please choose Paper, Purpur, Vanilla, Fabric, NeoForge, Forge, Quilt, Velocity, or BungeeCord.",
                 provider
             )),
         }
@@ -524,6 +526,129 @@ impl SoftwareProviderManager {
             installer_args: Some(installer_args),
             target_jar: "quilt-server-launch.jar".to_string(),
             required_java_major: self.get_required_java_version(mc_version).await.ok(),
+        })
+    }
+
+    /// Resolves Velocity proxy via PaperMC Fill v3 API.
+    pub async fn resolve_velocity_build(&self, mc_version: &str) -> Result<ProviderBuildInfo> {
+        let project_url = "https://fill.papermc.io/v3/projects/velocity";
+        let project_resp: serde_json::Value = self
+            .client
+            .get(project_url)
+            .send()
+            .await
+            .map_err(|e| anyhow!("Failed to query PaperMC Velocity API: {}", e))?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        // Pick requested version if listed, else newest Velocity release branch (flattened from version groups)
+        let mut versions = Vec::new();
+        if let Some(groups) = project_resp.get("versions").and_then(|v| v.as_object()) {
+            for (_minor, arr) in groups {
+                if let Some(list) = arr.as_array() {
+                    for entry in list {
+                        if let Some(s) = entry.as_str() {
+                            versions.push(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let target_ver = if versions.iter().any(|v| v == mc_version) {
+            mc_version.to_string()
+        } else {
+            versions
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "3.4.0-SNAPSHOT".to_string())
+        };
+
+        let builds_url = format!(
+            "https://fill.papermc.io/v3/projects/velocity/versions/{}/builds",
+            target_ver
+        );
+        let builds: Vec<serde_json::Value> = self
+            .client
+            .get(&builds_url)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+
+        let selected = builds
+            .iter()
+            .find(|b| b.get("channel").and_then(|c| c.as_str()) == Some("STABLE"))
+            .or_else(|| builds.first())
+            .ok_or_else(|| anyhow!("No Velocity builds available for {}", target_ver))?;
+
+        let build_id = selected
+            .get("id")
+            .and_then(|id| id.as_i64())
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "latest".to_string());
+
+        let dl = selected
+            .get("downloads")
+            .and_then(|d| d.get("server:default"))
+            .ok_or_else(|| anyhow!("Velocity build metadata missing 'server:default' download"))?;
+
+        let dl_url = dl
+            .get("url")
+            .and_then(|u| u.as_str())
+            .ok_or_else(|| anyhow!("Velocity download missing URL"))?
+            .to_string();
+        let filename = dl
+            .get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or("velocity.jar")
+            .to_string();
+        let size = dl.get("size").and_then(|s| s.as_u64());
+        let sha256 = dl
+            .get("checksums")
+            .and_then(|c| c.get("sha256"))
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string());
+
+        SecurityPolicy::validate_download_url(&dl_url)?;
+
+        Ok(ProviderBuildInfo {
+            provider: ServerType::Velocity,
+            minecraft_version: target_ver,
+            build_id: format!("velocity-build-{}", build_id),
+            download_url: dl_url,
+            filename,
+            file_size: size,
+            checksum_type: Some("sha256".to_string()),
+            checksum_value: sha256,
+            is_installer: false,
+            installer_args: None,
+            target_jar: "velocity.jar".to_string(),
+            required_java_major: Some(21),
+        })
+    }
+
+    /// Resolves BungeeCord official CI build artifact.
+    pub async fn resolve_bungeecord_build(&self, _mc_version: &str) -> Result<ProviderBuildInfo> {
+        let dl_url =
+            "https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar"
+                .to_string();
+        SecurityPolicy::validate_download_url(&dl_url)?;
+
+        Ok(ProviderBuildInfo {
+            provider: ServerType::BungeeCord,
+            minecraft_version: "latest".to_string(),
+            build_id: "bungeecord-latest".to_string(),
+            download_url: dl_url,
+            filename: "BungeeCord.jar".to_string(),
+            file_size: None,
+            checksum_type: None,
+            checksum_value: None,
+            is_installer: false,
+            installer_args: None,
+            target_jar: "bungeecord.jar".to_string(),
+            required_java_major: Some(17),
         })
     }
 

@@ -8,13 +8,14 @@
     <title>MCSet — Stop Paying Monthly Fees to Host a Minecraft Server</title>
     <meta
       name="description"
-      content="Free local Minecraft server hosting desktop app built in Rust + Tauri v2. Run Paper, Purpur, Fabric, NeoForge & 1-click Modrinth modpacks with Portal tunneling (zero port forwarding) and a free OpenRouter AI Technician."
+      content="Free local Minecraft server hosting desktop app built in Rust + Tauri v2. Run Paper, Purpur, Fabric, NeoForge, Velocity & 1-click Modrinth modpacks with Portal tunneling, 1-click GeyserMC + Floodgate Bedrock crossplay, Auto-Sleep Wake-on-Join, LAN Web Dashboard, and a free 49-tool AI Technician."
     />
     <meta
       name="keywords"
-      content="Minecraft server manager, free Minecraft hosting, local Minecraft server, Portal tunnel, zero port forwarding, Modrinth modpack server, PaperMC, Purpur, Fabric, NeoForge, Tauri, AI Technician"
+      content="Minecraft server manager, free Minecraft hosting, local Minecraft server, Portal tunnel, zero port forwarding, GeyserMC Floodgate Bedrock crossplay, Velocity proxy stack, auto sleep wake on join, Modrinth modpack server, PaperMC, Purpur, Fabric, NeoForge, Tauri, AI Technician"
     />
     <link rel="canonical" href="https://hanishuchiha.github.io/mcset/" />
+    <meta name="robots" content="index, follow" />
 
     <link rel="icon" type="image/x-icon" href="./favicon.ico" />
     <link rel="icon" type="image/png" href="./icon.png" />
@@ -36,7 +37,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="MCSet desktop app preview highlighting Zero Port Forwarding, 39 AI MCP Tools, and live server console"
+      content="MCSet desktop app preview highlighting Zero Port Forwarding, 49 AI MCP Tools, Bedrock Crossplay, Auto-Sleep Wake-on-Join, and live TPS console"
     />
 
     <!-- Twitter / X Card -->
@@ -51,6 +52,37 @@
       name="twitter:image:alt"
       content="MCSet desktop app preview highlighting Zero Port Forwarding and AI Technician"
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "MCSet",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
+        "url": "https://hanishuchiha.github.io/mcset/",
+        "downloadUrl": "https://github.com/Hanishuchiha/mcset/releases/tag/v0.1.0",
+        "softwareVersion": "0.1.0",
+        "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
+        "description": "Cross-platform Minecraft server manager built with Rust and Tauri v2 featuring Portal zero-port-forwarding tunnels, 1-click GeyserMC + Floodgate Bedrock crossplay, Auto-Sleep Wake-on-Join, live TPS/MSPT telemetry graphs, cron task chains with SSD backup pruning, Velocity/BungeeCord proxy stacks, embedded LAN web dashboard with RBAC, headless system tray daemon, and a 49-tool OpenRouter AI technician.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "Zero port forwarding Portal TCP tunneling",
+          "1-Click GeyserMC + Floodgate Java & Bedrock crossplay",
+          "Auto-Sleep & Wake-on-Join Minecraft protocol proxy",
+          "Live TPS/MSPT & memory telemetry graphs",
+          "Crash Watchdog with 3-in-60s Loop Guard & AI Crash Triage",
+          "Cron task chains with automatic backup retention pruning",
+          "Velocity & BungeeCord grouped proxy stacks",
+          "Embedded LAN Web Dashboard with JWT & RBAC",
+          "Headless system tray & OS login background daemon",
+          "49-tool OpenRouter & Ollama AI Technician"
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#030712] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
     <!-- Static semantic hero fallback for search crawlers and zero-JS previewers (replaced on React mount) -->

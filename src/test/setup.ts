@@ -139,6 +139,63 @@ window.__TAURI_INTERNALS__ = {
           verified_sha256: false,
           status_note: "MCSet is up to date.",
         };
+      case "get_system_memory_info":
+        return {
+          total_ram_mb: 16384,
+          available_ram_mb: 10240,
+          used_ram_mb: 6144,
+          cpu_cores: 8,
+        };
+      case "get_web_dashboard_status":
+        return {
+          enabled: false,
+          running: false,
+          bind_host: "127.0.0.1",
+          port: 8765,
+          urls: [],
+          user_count: 0,
+          last_error: null,
+        };
+      case "list_web_users":
+        return [];
+      case "list_task_chains":
+        return [];
+      case "get_telemetry_history":
+        return [];
+      case "get_background_service_status":
+        return {
+          close_behavior: "tray_when_active",
+          start_minimized: false,
+          launch_at_login: false,
+          launch_at_login_supported: true,
+          tray_supported: true,
+          active_servers_count: 0,
+          active_sleepers_count: 0,
+          active_tunnels_count: 0,
+          web_dashboard_running: false,
+        };
+      case "get_geyser_status":
+        return {
+          supported: true,
+          support_note: "Java clients connect via TCP (25565); Bedrock clients connect via UDP 19132.",
+          platform_label: "Paper / Spigot",
+          extension_folder: "plugins",
+          installed: false,
+          enabled: false,
+          geyser_installed: false,
+          floodgate_installed: false,
+          geyser_file: null,
+          floodgate_file: null,
+          bedrock_udp_port: 19132,
+          requires_restart: false,
+        };
+      case "prune_server_backups":
+      case "update_backup_retention":
+        return {
+          deleted_count: 0,
+          freed_bytes: 0,
+          deleted_files: [],
+        };
       default:
         return null;
     }

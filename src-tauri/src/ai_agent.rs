@@ -984,6 +984,131 @@ impl AiAgent {
             tool_call_id: None,
         })
     }
+
+    /// Analyzes server crash logs and installed jars using the configured AI provider
+    /// to pinpoint the offending mod/plugin .jar or configuration error.
+    pub async fn triage_crash(
+        &self,
+        config: &AiProviderConfig,
+        server_name: &str,
+        log_excerpt: &str,
+        crash_report_excerpt: Option<&str>,
+        installed_jars: &[String],
+    ) -> Result<(String, Option<String>, Option<String>, Option<String>)> {
+        if config.api_key.trim().is_empty() && config.provider != "ollama" {
+            return Err(anyhow!("No AI provider API key configured"));
+        }
+
+        let jars_list = if installed_jars.is_empty() {
+            "None installed".to_string()
+        } else {
+            installed_jars.join(", ")
+        };
+
+        let system_prompt = "You are MCSet Crash Triage AI. Analyze the Minecraft server logs and crash report to identify what caused the crash.\n\
+            Respond ONLY with valid raw JSON matching this schema:\n\
+            {\"summary\": \"short 1-2 sentence explanation\", \"suspected_mod_jar\": \"exact filename from installed_jars or null\", \"suspected_config_key\": \"file and key if config caused it or null\", \"recommended_action\": \"concise fix step\"}\n\
+            Only set suspected_mod_jar to an exact filename listed under Installed Jars if you have clear evidence that mod/plugin caused the failure; otherwise use null.";
+
+        let user_prompt = format!(
+            "Server Name: {}\nInstalled Jars: {}\n\n--- latest.log tail ---\n{}\n\n--- latest crash-report ---\n{}",
+            server_name,
+            jars_list,
+            log_excerpt,
+            crash_report_excerpt.unwrap_or("No crash-reports file generated.")
+        );
+
+        let messages = vec![
+            AiChatMessage {
+                role: "system".to_string(),
+                content: system_prompt.to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+            },
+            AiChatMessage {
+                role: "user".to_string(),
+                content: user_prompt,
+                tool_calls: None,
+                tool_call_id: None,
+            },
+        ];
+
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(35))
+            .build()?;
+        let empty_tools: Vec<serde_json::Value> = Vec::new();
+
+        let reply = match config.provider.to_lowercase().as_str() {
+            "anthropic" => {
+                self.call_anthropic(&client, config, &messages, &empty_tools)
+                    .await?
+            }
+            "gemini" => {
+                self.call_gemini(&client, config, &messages, &empty_tools)
+                    .await?
+            }
+            _ => {
+                self.call_openai_compatible(&client, config, &messages, &empty_tools)
+                    .await?
+            }
+        };
+
+        Self::parse_triage_response(&reply.content, installed_jars)
+    }
+
+    pub fn parse_triage_response(
+        raw: &str,
+        installed_jars: &[String],
+    ) -> Result<(String, Option<String>, Option<String>, Option<String>)> {
+        let stripped = raw.trim();
+        let json_slice = if let Some(start) = stripped.find('{') {
+            if let Some(end) = stripped.rfind('}') {
+                &stripped[start..=end]
+            } else {
+                stripped
+            }
+        } else {
+            stripped
+        };
+
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) {
+            let summary = val
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or(stripped)
+                .trim()
+                .to_string();
+            let raw_jar = val
+                .get("suspected_mod_jar")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"));
+            let validated_jar = raw_jar.and_then(|candidate| {
+                installed_jars
+                    .iter()
+                    .find(|j| {
+                        j.eq_ignore_ascii_case(&candidate)
+                            || j.to_lowercase().contains(&candidate.to_lowercase())
+                    })
+                    .cloned()
+            });
+            let config_key = val
+                .get("suspected_config_key")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"));
+            let recommended_action = val
+                .get("recommended_action")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"));
+
+            return Ok((summary, validated_jar, config_key, recommended_action));
+        }
+
+        Ok((stripped.to_string(), None, None, None))
+    }
+
     /// Recursively standardizes JSON schema types to lowercase ("string", "object", "integer", "number", "boolean", "array")
     /// ensuring 100% specification compliance across Gemini, OpenAI, Claude, and local Ollama models.
     pub fn standardize_schema_types(value: &mut serde_json::Value) {

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://hanishuchiha.github.io/mcset/sitemap.xml

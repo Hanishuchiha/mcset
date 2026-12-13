@@ -20,11 +20,13 @@ import {
   Coffee,
   Download,
   Sliders,
+  Moon,
 } from "lucide-react";
 import { ServerProfile, ServerStatus, PortalServerStatus } from "../types";
 import { api } from "../lib/api";
 import { ShareServerModal } from "./ShareServerModal";
 import { EditServerModal } from "./EditServerModal";
+import { TelemetryPanel } from "./TelemetryPanel";
 import { detectJavaIssue } from "../lib/javaDetection";
 
 interface ConsoleViewProps {
@@ -73,6 +75,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
     total_bytes: number;
   } | null>(null);
   const [javaFixError, setJavaFixError] = useState<string | null>(null);
+  const [isSleepBusy, setIsSleepBusy] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -313,6 +316,22 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
   const isStarting = status?.state === "starting";
   const isStopping = status?.state === "stopping";
   const isCrashed = status?.state === "crashed";
+  const isSleeping = status?.state === "sleeping";
+
+  const handleToggleSleep = async () => {
+    setIsSleepBusy(true);
+    try {
+      if (isSleeping) {
+        await api.wakeServerFromSleep(server.id);
+      } else {
+        await api.putServerToSleep(server.id);
+      }
+    } catch (err) {
+      console.error("Sleep/Wake transition failed:", err);
+    } finally {
+      setIsSleepBusy(false);
+    }
+  };
 
   return (
     <div className="flex-1 flex flex-col h-full bg-background overflow-hidden p-6 space-y-4">
@@ -329,6 +348,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                   ? "bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse"
                   : isStopping
                   ? "bg-orange-500/20 text-orange-400 border border-orange-500/30"
+                  : isSleeping
+                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
                   : isCrashed
                   ? "bg-rose-500/20 text-rose-400 border border-rose-500/30"
                   : "bg-secondary text-muted-foreground border border-border"
@@ -340,12 +361,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                     ? "bg-emerald-400"
                     : isStarting
                     ? "bg-amber-400"
+                    : isSleeping
+                    ? "bg-indigo-400 animate-pulse"
                     : isCrashed
                     ? "bg-rose-400"
                     : "bg-muted-foreground"
                 }`}
               />
-              {status?.state || "Stopped"}
+              {isSleeping ? "Sleeping (Wake Ready)" : status?.state || "Stopped"}
             </span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
@@ -366,6 +389,17 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
 
           {isRunning || isStarting ? (
             <>
+              {isRunning && (
+                <button
+                  type="button"
+                  onClick={handleToggleSleep}
+                  disabled={isSleepBusy}
+                  title="Put server to sleep (releases Java RAM & keeps port listening for Wake-on-Join)"
+                  className="px-3 py-1.5 text-xs font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <Moon className="w-3.5 h-3.5" /> {isSleepBusy ? "Sleeping..." : "Sleep"}
+                </button>
+              )}
               <button
                 onClick={onRestart}
                 disabled={isStarting || isStopping}
@@ -381,6 +415,24 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
                 <Square className="w-3.5 h-3.5 fill-rose-300" /> Stop Server
               </button>
             </>
+          ) : isSleeping ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleSleep}
+                disabled={isSleepBusy}
+                className="px-4 py-1.5 text-xs font-semibold bg-indigo-500 hover:bg-indigo-400 text-white rounded-lg shadow-md flex items-center gap-1.5 transition-all disabled:opacity-50"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" /> {isSleepBusy ? "Waking..." : "Wake Server"}
+              </button>
+              <button
+                type="button"
+                onClick={onStop}
+                className="px-3 py-1.5 text-xs font-semibold bg-secondary hover:bg-rose-500/20 text-muted-foreground hover:text-rose-300 border border-border rounded-lg transition-colors"
+              >
+                Stop Listener
+              </button>
+            </div>
           ) : (
             <button
               onClick={onStart}
@@ -391,6 +443,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Live Telemetry Sparklines: JVM Memory, CPU, TPS & MSPT */}
+      <TelemetryPanel serverId={server.id} maxRamMb={server.max_ram_mb} isRunning={isRunning} />
 
       {/* Server Connection Banner with Integrated Public Address */}
       <div className="bg-card/90 border border-border p-4 rounded-xl space-y-3.5 shadow-sm">

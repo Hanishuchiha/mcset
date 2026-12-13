@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
@@ -11,11 +11,12 @@ use crate::config_manager::ConfigManager;
 use crate::database::Database;
 use crate::extension_manager::ExtensionManager;
 use crate::models::{
-    McpToolCall, McpToolResult, PendingCommandApproval, ServerProfile, ServerStatusState,
-    ServerType,
+    CreateTaskChainRequest, McpToolCall, McpToolResult, PendingCommandApproval, ServerProfile,
+    ServerStatusState, ServerType, TaskChainStep,
 };
 use crate::modpack_manager::ModpackManager;
 use crate::portal_manager::PortalManager;
+use crate::scheduler::TaskChainScheduler;
 use crate::security::SecurityPolicy;
 use crate::server_lifecycle::ServerLifecycleManager;
 use crate::software_manager::SoftwareProviderManager;
@@ -35,6 +36,7 @@ pub struct CommandClassification {
 pub struct McpToolEngine {
     pub db: Database,
     pub lifecycle: ServerLifecycleManager,
+    pub scheduler: TaskChainScheduler,
     pub software_manager: Arc<SoftwareProviderManager>,
     pub portal_manager: Arc<PortalManager>,
     pub modpack_manager: Arc<ModpackManager>,
@@ -46,6 +48,7 @@ impl McpToolEngine {
     pub fn new(
         db: Database,
         lifecycle: ServerLifecycleManager,
+        scheduler: TaskChainScheduler,
         software_manager: Arc<SoftwareProviderManager>,
         portal_manager: Arc<PortalManager>,
         modpack_manager: Arc<ModpackManager>,
@@ -54,6 +57,7 @@ impl McpToolEngine {
         McpToolEngine {
             db,
             lifecycle,
+            scheduler,
             software_manager,
             portal_manager,
             modpack_manager,
@@ -1249,6 +1253,169 @@ impl McpToolEngine {
                     }
                 }
             }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "setup_bedrock_crossplay",
+                    "description": "1-Click toggle to install, enable, disable, or update GeyserMC + Floodgate so Bedrock Edition clients (Xbox, PlayStation, Switch, iOS, Android, Windows Bedrock) can join this Java/Proxy server cleanly on UDP port 19132.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "enable": { "type": "boolean", "description": "True to install and enable GeyserMC + Floodgate, false to disable (default: true)" },
+                            "update": { "type": "boolean", "description": "Force download of latest GeyserMC + Floodgate builds even if already installed (default: false)" }
+                        },
+                        "required": ["server_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "configure_backup_retention",
+                    "description": "Configures per-server automatic backup retention & SSD pruning limits (keep last N snapshots and/or auto-delete backups older than X days) and optionally prunes old snapshots right away.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "max_count": { "type": "integer", "description": "Maximum recent snapshots to keep (0 or null = unlimited)" },
+                            "max_days": { "type": "integer", "description": "Delete backups older than this many days (0 or null = unlimited)" },
+                            "prune_now": { "type": "boolean", "description": "Immediately prune backups matching this retention rule (default: true)" }
+                        },
+                        "required": ["server_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "configure_auto_sleep",
+                    "description": "Configures Auto-Sleep & Wake-on-Join power-saving mode on a server: binds the Minecraft TCP port while JVM is sleeping, serves a custom MOTD ping without booting Java, and automatically wakes the server when a player joins.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "enabled": { "type": "boolean", "description": "Enable or disable automatic idle sleep" },
+                            "idle_minutes": { "type": "integer", "description": "Minutes with 0 players before auto-sleep activates (1-1440)" },
+                            "sleep_motd": { "type": "string", "description": "Custom server list MOTD shown while sleeping" }
+                        },
+                        "required": ["server_id", "enabled"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "list_task_chains",
+                    "description": "Lists scheduled cron task chains (automated multi-step workflows) configured for a server.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" }
+                        },
+                        "required": ["server_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "create_task_chain",
+                    "description": "Creates and activates a persistent cron-scheduled task chain of ordered steps (send_command, delay, stop_server, create_backup, start_server).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "name": { "type": "string", "description": "Workflow display name (e.g. 'Nightly Restart & Backup')" },
+                            "cron_expr": { "type": "string", "description": "5-field or 6-field cron expression (e.g. '0 4 * * *')" },
+                            "enabled": { "type": "boolean", "description": "Enable cron schedule immediately (default: true)" },
+                            "steps": {
+                                "type": "array",
+                                "description": "Ordered array of TaskChainStep objects ({type:'send_command', command:'...'}, {type:'delay', seconds:60}, {type:'stop_server'}, {type:'create_backup', description:'...'}, {type:'start_server'})",
+                                "items": { "type": "object" }
+                            }
+                        },
+                        "required": ["server_id", "name", "cron_expr", "steps"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "run_task_chain_now",
+                    "description": "Immediately executes a persisted cron task chain workflow by chain_id.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "chain_id": { "type": "string", "description": "Task chain unique ID" }
+                        },
+                        "required": ["chain_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "delete_task_chain",
+                    "description": "Unregisters and deletes a scheduled cron task chain by chain_id.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "chain_id": { "type": "string", "description": "Task chain unique ID" }
+                        },
+                        "required": ["chain_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "configure_lifecycle_policies",
+                    "description": "Configures per-server Boot Auto-Start (only opted-in servers start when MCSet launches) and Crash Watchdog (auto-restart with 3-in-60s Loop Guard).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "autostart": { "type": "boolean", "description": "Auto-start this server when MCSet launches / at OS login" },
+                            "auto_restart": { "type": "boolean", "description": "Auto-restart on unexpected crash (protected by Loop Guard)" }
+                        },
+                        "required": ["server_id"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "sleep_or_wake_server",
+                    "description": "Transitions a server into Auto-Sleep mode (stops Java and binds Wake-on-Join TCP proxy) or wakes a sleeping server immediately.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "server_id": { "type": "string", "description": "Server profile unique ID" },
+                            "action": { "type": "string", "enum": ["sleep", "wake"], "description": "'sleep' or 'wake'" }
+                        },
+                        "required": ["server_id", "action"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "manage_proxy_stack",
+                    "description": "Assigns/removes a server in a Velocity/BungeeCord Proxy Stack group or starts/stops an entire stack together (proxies ordered before backends).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": { "type": "string", "enum": ["configure_group", "start_stack", "stop_stack"], "description": "Stack operation to perform" },
+                            "server_id": { "type": "string", "description": "Required for configure_group" },
+                            "group_name": { "type": "string", "description": "Stack group name (empty or null clears group)" },
+                            "stack_role": { "type": "string", "enum": ["proxy", "backend"], "description": "Role inside stack" },
+                            "group_id": { "type": "string", "description": "Required for start_stack / stop_stack" }
+                        },
+                        "required": ["action"]
+                    }
+                }
+            }),
         ]
     }
 
@@ -1291,6 +1458,16 @@ impl McpToolEngine {
             "diagnose_server_performance" | "get_server_performance" => {
                 self.tool_diagnose_server_performance(args).await
             }
+            "setup_bedrock_crossplay" => self.tool_setup_bedrock_crossplay(args).await,
+            "configure_backup_retention" => self.tool_configure_backup_retention(args).await,
+            "configure_auto_sleep" => self.tool_configure_auto_sleep(args).await,
+            "list_task_chains" => self.tool_list_task_chains(args).await,
+            "create_task_chain" => self.tool_create_task_chain(args).await,
+            "run_task_chain_now" => self.tool_run_task_chain_now(args).await,
+            "delete_task_chain" => self.tool_delete_task_chain(args).await,
+            "configure_lifecycle_policies" => self.tool_configure_lifecycle_policies(args).await,
+            "sleep_or_wake_server" => self.tool_sleep_or_wake_server(args).await,
+            "manage_proxy_stack" => self.tool_manage_proxy_stack(args).await,
 
             // Sensitive & destructive operations requiring explicit user authorization
             "delete_server"
@@ -1720,7 +1897,15 @@ impl McpToolEngine {
         let server_dir = PathBuf::from(&server.server_dir);
 
         let backup = BackupManager::create_backup(&server_dir, server_id, description)?;
-        Ok(json!({ "backup": backup, "success": true }))
+        let _ = self.db.insert_backup(&backup);
+        let pruned = BackupManager::prune_backups(
+            &self.db,
+            &server,
+            chrono::Utc::now().timestamp(),
+            Some(&backup.id),
+        )
+        .ok();
+        Ok(json!({ "backup": backup, "pruned": pruned, "success": true }))
     }
 
     async fn tool_propose_config_change(
@@ -2604,6 +2789,8 @@ impl McpToolEngine {
             "neoforge" => ServerType::NeoForge,
             "vanilla" => ServerType::Vanilla,
             "quilt" => ServerType::Quilt,
+            "velocity" => ServerType::Velocity,
+            "bungeecord" | "bungee" | "bungee_cord" => ServerType::BungeeCord,
             other => return Err(anyhow!("Unsupported server_type: '{}'", other)),
         };
 
@@ -2667,6 +2854,15 @@ impl McpToolEngine {
             port: final_port,
             eula_accepted: true,
             autostart: false,
+            group_id: None,
+            group_name: None,
+            stack_role: None,
+            auto_restart: true,
+            auto_sleep_enabled: false,
+            auto_sleep_idle_minutes: 15,
+            sleep_motd: None,
+            backup_retention_max_count: Some(10),
+            backup_retention_max_days: Some(30),
             created_at: now,
             updated_at: now,
         };
@@ -3510,6 +3706,340 @@ impl McpToolEngine {
             "identified_bottlenecks": bottlenecks,
             "actionable_recommendations": recommendations
         }))
+    }
+
+    async fn tool_setup_bedrock_crossplay(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let enable = args["enable"].as_bool().unwrap_or(true);
+        let force_update = args["update"].as_bool().unwrap_or(false);
+
+        let server = self
+            .db
+            .get_server(server_id)?
+            .ok_or_else(|| anyhow!("Server not found"))?;
+        let raw_dir = server
+            .server_dir
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&server.server_dir);
+        let is_running = matches!(
+            self.lifecycle.get_status(server_id, server.port).state,
+            crate::models::ServerStatusState::Running
+                | crate::models::ServerStatusState::Starting
+        );
+
+        let status = crate::extension_manager::ExtensionManager::set_geyser_crossplay(
+            Path::new(raw_dir),
+            &server,
+            enable,
+            force_update,
+            is_running,
+        )
+        .await?;
+
+        Ok(json!({
+            "success": true,
+            "crossplay_status": status
+        }))
+    }
+
+    async fn tool_configure_backup_retention(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let mut server = self
+            .db
+            .get_server(server_id)?
+            .ok_or_else(|| anyhow!("Server not found"))?;
+
+        let max_count = args
+            .get("max_count")
+            .and_then(|v| v.as_u64())
+            .map(|n| (n as u32).min(500));
+        let max_days = args
+            .get("max_days")
+            .and_then(|v| v.as_u64())
+            .map(|n| (n as u32).min(3650));
+        let prune_now = args.get("prune_now").and_then(|v| v.as_bool()).unwrap_or(true);
+
+        if args.get("max_count").is_some() {
+            server.backup_retention_max_count = max_count;
+        }
+        if args.get("max_days").is_some() {
+            server.backup_retention_max_days = max_days;
+        }
+        server.updated_at = chrono::Utc::now().timestamp();
+        self.db.update_server(&server)?;
+
+        let pruned = if prune_now {
+            Some(BackupManager::prune_backups(
+                &self.db,
+                &server,
+                chrono::Utc::now().timestamp(),
+                None,
+            )?)
+        } else {
+            None
+        };
+
+        Ok(json!({
+            "success": true,
+            "max_count": server.backup_retention_max_count,
+            "max_days": server.backup_retention_max_days,
+            "pruned": pruned
+        }))
+    }
+
+    async fn tool_configure_auto_sleep(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let enabled = args["enabled"]
+            .as_bool()
+            .ok_or_else(|| anyhow!("Missing 'enabled'"))?;
+
+        let mut server = self
+            .db
+            .get_server(server_id)?
+            .ok_or_else(|| anyhow!("Server not found"))?;
+
+        server.auto_sleep_enabled = enabled;
+        if let Some(mins) = args.get("idle_minutes").and_then(|v| v.as_u64()) {
+            server.auto_sleep_idle_minutes = (mins as u16).clamp(1, 1440);
+        }
+        if let Some(motd) = args.get("sleep_motd").and_then(|v| v.as_str()) {
+            let trimmed = motd.trim();
+            server.sleep_motd = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        server.updated_at = chrono::Utc::now().timestamp();
+        self.db.update_server(&server)?;
+
+        let _ = self.app_handle.emit(
+            "servers-changed",
+            json!({ "action": "updated", "server": server.clone() }),
+        );
+
+        Ok(json!({
+            "success": true,
+            "auto_sleep_enabled": server.auto_sleep_enabled,
+            "auto_sleep_idle_minutes": server.auto_sleep_idle_minutes,
+            "sleep_motd": server.sleep_motd
+        }))
+    }
+
+    async fn tool_list_task_chains(&self, args: &serde_json::Value) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let chains = self.db.list_task_chains(server_id)?;
+        Ok(json!({ "server_id": server_id, "chains": chains }))
+    }
+
+    async fn tool_create_task_chain(&self, args: &serde_json::Value) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?
+            .to_string();
+        let name = args["name"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'name'"))?
+            .to_string();
+        let cron_expr = args["cron_expr"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'cron_expr'"))?
+            .to_string();
+        let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        let steps: Vec<TaskChainStep> = serde_json::from_value(args["steps"].clone())
+            .map_err(|e| anyhow!("Invalid 'steps' array: {}", e))?;
+
+        let created = self
+            .scheduler
+            .create_chain(CreateTaskChainRequest {
+                server_id,
+                name,
+                cron_expr,
+                enabled,
+                steps,
+            })
+            .await?;
+
+        Ok(json!({ "success": true, "chain": created }))
+    }
+
+    async fn tool_run_task_chain_now(&self, args: &serde_json::Value) -> Result<serde_json::Value> {
+        let chain_id = args["chain_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'chain_id'"))?;
+        self.scheduler.execute_chain_by_id(chain_id).await?;
+        Ok(json!({ "success": true, "chain_id": chain_id }))
+    }
+
+    async fn tool_delete_task_chain(&self, args: &serde_json::Value) -> Result<serde_json::Value> {
+        let chain_id = args["chain_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'chain_id'"))?;
+        self.scheduler.delete_chain(chain_id).await?;
+        Ok(json!({ "success": true, "chain_id": chain_id }))
+    }
+
+    async fn tool_configure_lifecycle_policies(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let mut server = self
+            .db
+            .get_server(server_id)?
+            .ok_or_else(|| anyhow!("Server not found"))?;
+
+        if let Some(auto) = args.get("autostart").and_then(|v| v.as_bool()) {
+            server.autostart = auto;
+        }
+        if let Some(restart) = args.get("auto_restart").and_then(|v| v.as_bool()) {
+            server.auto_restart = restart;
+        }
+        server.updated_at = chrono::Utc::now().timestamp();
+        self.db.update_server(&server)?;
+        let _ = self.app_handle.emit(
+            "servers-changed",
+            json!({ "action": "updated", "server": server.clone() }),
+        );
+
+        Ok(json!({
+            "success": true,
+            "server_id": server.id,
+            "autostart": server.autostart,
+            "auto_restart": server.auto_restart
+        }))
+    }
+
+    async fn tool_sleep_or_wake_server(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let server_id = args["server_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+        let action = args["action"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'action'"))?;
+
+        match action {
+            "sleep" => {
+                self.lifecycle
+                    .put_server_to_sleep(server_id, Some(self.app_handle.clone()))
+                    .await?;
+                Ok(json!({ "success": true, "server_id": server_id, "state": "sleeping" }))
+            }
+            "wake" => {
+                self.lifecycle
+                    .wake_server_from_sleep(server_id, Some(self.app_handle.clone()))
+                    .await?;
+                Ok(json!({ "success": true, "server_id": server_id, "state": "waking" }))
+            }
+            other => Err(anyhow!("Invalid action '{}': expected 'sleep' or 'wake'", other)),
+        }
+    }
+
+    async fn tool_manage_proxy_stack(&self, args: &serde_json::Value) -> Result<serde_json::Value> {
+        let action = args["action"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing 'action'"))?;
+
+        match action {
+            "configure_group" => {
+                let server_id = args["server_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Missing 'server_id'"))?;
+                let mut server = self
+                    .db
+                    .get_server(server_id)?
+                    .ok_or_else(|| anyhow!("Server not found"))?;
+                let group_name = args
+                    .get("group_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let group_id = group_name.as_ref().map(|g| {
+                    g.to_lowercase()
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                        .collect::<String>()
+                        .trim_matches('-')
+                        .to_string()
+                });
+                let stack_role = args
+                    .get("stack_role")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+
+                server.group_id = group_id.clone();
+                server.group_name = group_name;
+                server.stack_role = if group_id.is_some() { stack_role } else { None };
+                server.updated_at = chrono::Utc::now().timestamp();
+                self.db.update_server(&server)?;
+                let _ = self.app_handle.emit(
+                    "servers-changed",
+                    json!({ "action": "updated", "server": server.clone() }),
+                );
+                Ok(json!({ "success": true, "server": server }))
+            }
+            "start_stack" => {
+                let group_id = args["group_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Missing 'group_id'"))?;
+                let mut members = self.db.list_servers_by_group(group_id)?;
+                if members.is_empty() {
+                    return Err(anyhow!("No servers found in stack '{}'", group_id));
+                }
+                members.sort_by_key(|s| {
+                    let is_proxy = matches!(s.server_type, ServerType::Velocity | ServerType::BungeeCord)
+                        || s.stack_role.as_deref() == Some("proxy");
+                    if is_proxy { 0 } else { 1 }
+                });
+                let mut started = Vec::new();
+                for srv in members {
+                    if self.lifecycle.start_server(self.app_handle.clone(), &srv).is_ok() {
+                        started.push(srv.name);
+                    }
+                }
+                Ok(json!({ "success": true, "group_id": group_id, "started": started }))
+            }
+            "stop_stack" => {
+                let group_id = args["group_id"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Missing 'group_id'"))?;
+                let members = self.db.list_servers_by_group(group_id)?;
+                if members.is_empty() {
+                    return Err(anyhow!("No servers found in stack '{}'", group_id));
+                }
+                let mut stopped = Vec::new();
+                for srv in members {
+                    if self.lifecycle.stop_server(&srv.id).is_ok() {
+                        stopped.push(srv.name);
+                    }
+                }
+                Ok(json!({ "success": true, "group_id": group_id, "stopped": stopped }))
+            }
+            other => Err(anyhow!("Unsupported stack action '{}'", other)),
+        }
     }
 }
 

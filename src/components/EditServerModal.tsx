@@ -35,6 +35,10 @@ export const EditServerModal: React.FC<EditServerModalProps> = ({
   const [maxRamMb, setMaxRamMb] = useState(server.max_ram_mb);
   const [javaPath, setJavaPath] = useState(server.java_path || "");
   const [jvmFlags, setJvmFlags] = useState(server.jvm_flags);
+  const [groupName, setGroupName] = useState(server.group_name || "");
+  const [stackRole, setStackRole] = useState<string>(server.stack_role || "");
+  const [autoRestart, setAutoRestart] = useState(server.auto_restart ?? true);
+  const [autostart, setAutostart] = useState(server.autostart ?? false);
   const [javas, setJavas] = useState<JavaRuntime[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +51,10 @@ export const EditServerModal: React.FC<EditServerModalProps> = ({
     setMaxRamMb(server.max_ram_mb);
     setJavaPath(server.java_path || "");
     setJvmFlags(server.jvm_flags);
+    setGroupName(server.group_name || server.group_id || "");
+    setStackRole(server.stack_role || "");
+    setAutoRestart(server.auto_restart ?? true);
+    setAutostart(server.autostart ?? false);
     setError(null);
 
     api
@@ -64,6 +72,10 @@ export const EditServerModal: React.FC<EditServerModalProps> = ({
     setSaving(true);
     setError(null);
     try {
+      const cleanGroupName = groupName.trim();
+      const computedGroupId = cleanGroupName
+        ? cleanGroupName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        : null;
       const updated = await api.updateServerProfile({
         ...server,
         name: name.trim(),
@@ -72,6 +84,11 @@ export const EditServerModal: React.FC<EditServerModalProps> = ({
         max_ram_mb: Number(maxRamMb),
         java_path: javaPath.trim() ? javaPath.trim() : null,
         jvm_flags: jvmFlags.trim() || "-XX:+UseG1GC",
+        group_id: computedGroupId || null,
+        group_name: cleanGroupName || null,
+        stack_role: computedGroupId && stackRole ? stackRole : null,
+        auto_restart: autoRestart,
+        autostart,
       });
       onSaved(updated);
       onClose();
@@ -266,6 +283,54 @@ export const EditServerModal: React.FC<EditServerModalProps> = ({
               className="w-full bg-secondary/60 border border-border rounded-lg px-3 py-2 text-[11px] font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500 leading-relaxed"
               placeholder="-XX:+UseG1GC"
             />
+          </div>
+
+          {/* Proxy Stack Group & Watchdog */}
+          <div className="p-3.5 rounded-xl bg-secondary/25 border border-border space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-foreground">Proxy Stack Group</label>
+                <input
+                  type="text"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="e.g. Survival Network (optional)"
+                  className="w-full bg-background/80 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-foreground">Stack Role</label>
+                <select
+                  value={stackRole}
+                  onChange={(e) => setStackRole(e.target.value)}
+                  className="w-full bg-background/80 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  <option value="">Auto / Standalone</option>
+                  <option value="proxy">Proxy Router (Velocity / BungeeCord)</option>
+                  <option value="backend">Backend Server (Lobby / Survival)</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoRestart}
+                onChange={(e) => setAutoRestart(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-500"
+              />
+              <span>Auto-restart on unexpected crash (protected by 3-in-60s Loop Guard)</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autostart}
+                onChange={(e) => setAutostart(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-500"
+              />
+              <span>Auto-start this server automatically when MCSet launches</span>
+            </label>
           </div>
 
           <div className="pt-2 border-t border-border flex items-center justify-end gap-2.5">

@@ -14,16 +14,29 @@ import {
   Unlink,
   ArrowUpCircle,
   Download,
+  Globe,
+  UserPlus,
+  Trash2,
+  Copy,
+  Check,
+  Shield,
+  Minimize2,
 } from "lucide-react";
 import {
   AiProviderConfig,
   AppUpdateContext,
   AppUpdateInfo,
+  BackgroundServiceStatus,
   JavaRuntime,
   OpenRouterFreeModel,
   OperationRecord,
+  ServerProfile,
+  TrayCloseBehavior,
+  WebDashboardStatus,
+  WebRole,
+  WebUserPublic,
 } from "../types";
-import { api } from "../lib/api";
+import { api, isTauriRuntime } from "../lib/api";
 
 interface SettingsViewProps {
   updateInfo?: AppUpdateInfo | null;
@@ -73,6 +86,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [operations, setOperations] = useState<OperationRecord[]>([]);
 
+  // Phase 3: LAN Web Dashboard & RBAC Users
+  const [webStatus, setWebStatus] = useState<WebDashboardStatus | null>(null);
+  const [webUsers, setWebUsers] = useState<WebUserPublic[]>([]);
+  const [webBindHost, setWebBindHost] = useState<"127.0.0.1" | "0.0.0.0">("127.0.0.1");
+  const [webPort, setWebPort] = useState(8765);
+  const [savingWebCfg, setSavingWebCfg] = useState(false);
+  const [newWebUser, setNewWebUser] = useState("");
+  const [newWebPass, setNewWebPass] = useState("");
+  const [newWebRole, setNewWebRole] = useState<WebRole>("admin");
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [bgStatus, setBgStatus] = useState<BackgroundServiceStatus | null>(null);
+  const [allServers, setAllServers] = useState<ServerProfile[]>([]);
+  const [savingBgService, setSavingBgService] = useState(false);
+
   const [notification, setNotification] = useState<{
     type: "success" | "error";
     message: string;
@@ -91,8 +118,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setSavedAiConfig(cfg);
       setOperations(ops);
       if (updCtx) setLocalUpdateContext(updCtx);
+
+      if (isTauriRuntime()) {
+        const [ws, wu, bg, srvList] = await Promise.all([
+          api.getWebDashboardStatus().catch(() => null),
+          api.listWebUsers().catch(() => []),
+          api.getBackgroundServiceStatus().catch(() => null),
+          api.listServers().catch(() => []),
+        ]);
+        if (ws) {
+          setWebStatus(ws);
+          setWebBindHost(ws.bind_host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1");
+          setWebPort(ws.port || 8765);
+        }
+        if (Array.isArray(wu)) setWebUsers(wu);
+        if (bg) setBgStatus(bg);
+        if (Array.isArray(srvList)) setAllServers(srvList);
+      }
     } catch (err) {
       setNotification({ type: "error", message: `Failed to load settings: ${String(err)}` });
+    }
+  };
+
+  const handleToggleWebDashboard = async (nextEnabled: boolean) => {
+    setSavingWebCfg(true);
+    setNotification(null);
+    try {
+      const updated = await api.updateWebDashboardConfig({
+        enabled: nextEnabled,
+        bind_host: webBindHost,
+        port: Number(webPort) || 8765,
+      });
+      setWebStatus(updated);
+      setNotification({
+        type: "success",
+        message: nextEnabled
+          ? `LAN Web Dashboard running on ${updated.urls[0] || `port ${updated.port}`}`
+          : "LAN Web Dashboard stopped.",
+      });
+    } catch (err) {
+      setNotification({ type: "error", message: String(err) });
+    } finally {
+      setSavingWebCfg(false);
+    }
+  };
+
+  const handleSaveBgConfig = async (
+    nextBehavior: TrayCloseBehavior,
+    nextStartMinimized: boolean,
+    nextLaunchAtLogin: boolean
+  ) => {
+    setSavingBgService(true);
+    setNotification(null);
+    try {
+      const updated = await api.updateBackgroundServiceConfig({
+        close_behavior: nextBehavior,
+        start_minimized: nextStartMinimized,
+        launch_at_login: nextLaunchAtLogin,
+      });
+      setBgStatus(updated);
+      setNotification({
+        type: "success",
+        message: "Updated System Tray & Background Service preferences.",
+      });
+    } catch (err) {
+      setNotification({ type: "error", message: String(err) });
+    } finally {
+      setSavingBgService(false);
+    }
+  };
+
+  const handleCreateWebUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotification(null);
+    try {
+      const created = await api.createWebUser(newWebUser.trim(), newWebPass, newWebRole);
+      setWebUsers((prev) => [...prev, created]);
+      setNewWebUser("");
+      setNewWebPass("");
+      const st = await api.getWebDashboardStatus().catch(() => null);
+      if (st) setWebStatus(st);
+      setNotification({ type: "success", message: `Created RBAC web account '${created.username}'.` });
+    } catch (err) {
+      setNotification({ type: "error", message: String(err) });
+    }
+  };
+
+  const handleDeleteWebUser = async (id: string) => {
+    setNotification(null);
+    try {
+      await api.deleteWebUser(id);
+      setWebUsers((prev) => prev.filter((u) => u.id !== id));
+    } catch (err) {
+      setNotification({ type: "error", message: String(err) });
+    }
+  };
+
+  const handleRoleChange = async (id: string, role: WebRole) => {
+    setNotification(null);
+    try {
+      await api.updateWebUserRole(id, role);
+      setWebUsers((prev) => prev.map((u) => (u.id === id ? { ...u, role } : u)));
+    } catch (err) {
+      setNotification({ type: "error", message: String(err) });
     }
   };
 
@@ -709,7 +837,337 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </form>
         </div>
 
-        {/* Section 3: Operation Audit Log */}
+        {/* Section 3: Local / LAN Web Dashboard & RBAC Access (Desktop Host Control) */}
+        {isTauriRuntime() && (
+          <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-cyan-500/15 text-cyan-400">
+                  <Globe className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xs font-bold text-foreground">Local / LAN Web Dashboard</h3>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold ${
+                        webStatus?.running
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                          : "bg-secondary text-muted-foreground border border-border"
+                      }`}
+                    >
+                      {webStatus?.running ? "Active" : "Disabled"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Embedded Axum HTTP/WebSocket dashboard with JWT session auth and RBAC middleware
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {webStatus?.running ? (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleWebDashboard(false)}
+                    disabled={savingWebCfg}
+                    className="px-3.5 py-1.5 text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg"
+                  >
+                    Stop Web Server
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleWebDashboard(true)}
+                    disabled={savingWebCfg}
+                    className="px-3.5 py-1.5 text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-background rounded-lg"
+                  >
+                    {savingWebCfg ? "Starting..." : "Enable Web Dashboard"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-[11px] font-semibold text-foreground">Bind Interface</label>
+                <select
+                  value={webBindHost}
+                  onChange={(e) => setWebBindHost(e.target.value as "127.0.0.1" | "0.0.0.0")}
+                  className="w-full bg-secondary/70 border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+                >
+                  <option value="127.0.0.1">Localhost Only (127.0.0.1)</option>
+                  <option value="0.0.0.0">All LAN Interfaces (0.0.0.0)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-foreground">HTTP Port</label>
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={webPort}
+                  onChange={(e) => setWebPort(Number(e.target.value))}
+                  className="w-full bg-secondary/70 border border-border rounded-lg px-3 py-2 text-xs font-mono text-foreground"
+                />
+              </div>
+            </div>
+
+            {webStatus?.running && webStatus.urls.length > 0 && (
+              <div className="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/30 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-emerald-300">Open in Browser:</span>
+                {webStatus.urls.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(u);
+                      setCopiedUrl(u);
+                      window.setTimeout(() => setCopiedUrl(null), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-background/80 border border-border font-mono text-xs text-emerald-300 hover:border-emerald-500/50"
+                  >
+                    <span>{u}</span>
+                    {copiedUrl === u ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* RBAC Accounts */}
+            <div className="pt-3 border-t border-border/70 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-foreground">
+                <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                <span>RBAC Accounts ({webUsers.length})</span>
+              </div>
+
+              <form onSubmit={handleCreateWebUser} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  required
+                  placeholder="Username"
+                  value={newWebUser}
+                  onChange={(e) => setNewWebUser(e.target.value)}
+                  className="bg-secondary/70 border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Password (min 6 chars)"
+                  value={newWebPass}
+                  onChange={(e) => setNewWebPass(e.target.value)}
+                  className="bg-secondary/70 border border-border rounded-lg px-3 py-1.5 text-xs text-foreground"
+                />
+                <select
+                  value={newWebRole}
+                  onChange={(e) => setNewWebRole(e.target.value as WebRole)}
+                  className="bg-secondary/70 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  <option value="admin">Admin (Full)</option>
+                  <option value="operator">Operator (Run/Console)</option>
+                  <option value="viewer">Viewer (Read-Only)</option>
+                </select>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 rounded-lg flex items-center justify-center gap-1.5"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add User
+                </button>
+              </form>
+
+              {webUsers.length > 0 && (
+                <div className="divide-y divide-border border border-border rounded-lg overflow-hidden">
+                  {webUsers.map((u) => (
+                    <div key={u.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-semibold text-foreground">{u.username}</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={u.role}
+                          onChange={(e) => handleRoleChange(u.id, e.target.value as WebRole)}
+                          className="bg-secondary border border-border rounded px-2 py-1 text-[11px] text-foreground"
+                        >
+                          <option value="admin">admin</option>
+                          <option value="operator">operator</option>
+                          <option value="viewer">viewer</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteWebUser(u.id)}
+                          className="p-1 text-rose-400 hover:bg-rose-500/15 rounded"
+                          title="Delete web account"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Section 3B: Headless / System Tray Background Mode */}
+        {isTauriRuntime() && bgStatus && (
+          <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-400">
+                  <Minimize2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-foreground">
+                    Headless & System Tray Background Service
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Keep Minecraft servers, sleep proxies, cron schedules, and the LAN web dashboard running when closing the window
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => api.minimizeToTray().catch(() => {})}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1.5"
+              >
+                <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Minimize to Tray</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-foreground">
+                  Window Close (`X`) Behavior
+                </label>
+                <select
+                  disabled={savingBgService}
+                  value={bgStatus.close_behavior}
+                  onChange={(e) =>
+                    handleSaveBgConfig(
+                      e.target.value as TrayCloseBehavior,
+                      bgStatus.start_minimized,
+                      bgStatus.launch_at_login
+                    )
+                  }
+                  className="w-full bg-secondary/70 border border-border rounded-lg px-3 py-2 text-xs text-foreground"
+                >
+                  <option value="tray_when_active">
+                    Minimize to Tray When Services Active (Recommended)
+                  </option>
+                  <option value="always_tray">
+                    Always Minimize to Tray (Headless Daemon Mode)
+                  </option>
+                  <option value="ask">Ask Before Stopping Services</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-lg bg-secondary/40 border border-border/70">
+                <div>
+                  <span className="text-xs font-semibold text-foreground block">
+                    Start Minimized to Tray
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    Launch silently (or pass <code className="font-mono">--minimized</code>)
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={savingBgService}
+                  checked={bgStatus.start_minimized}
+                  onChange={(e) =>
+                    handleSaveBgConfig(
+                      bgStatus.close_behavior,
+                      e.target.checked,
+                      bgStatus.launch_at_login
+                    )
+                  }
+                  className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              {bgStatus.launch_at_login_supported && (
+                <div className="flex items-center justify-between p-3 rounded-lg bg-secondary/40 border border-border/70">
+                  <div>
+                    <span className="text-xs font-semibold text-foreground block">
+                      Launch at OS Login
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Auto-boot headless daemon &amp; servers on system startup
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Launch at OS Login"
+                    disabled={savingBgService}
+                    checked={bgStatus.launch_at_login}
+                    onChange={(e) =>
+                      handleSaveBgConfig(
+                        bgStatus.close_behavior,
+                        bgStatus.start_minimized,
+                        e.target.checked
+                      )
+                    }
+                    className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+              <span>Running Servers: <strong className="text-foreground">{bgStatus.active_servers_count}</strong></span>
+              <span>Sleep Proxies: <strong className="text-foreground">{bgStatus.active_sleepers_count}</strong></span>
+              <span>Portal Tunnels: <strong className="text-foreground">{bgStatus.active_tunnels_count}</strong></span>
+              <span>LAN Web Dashboard: <strong className="text-foreground">{bgStatus.web_dashboard_running ? "Running" : "Off"}</strong></span>
+            </div>
+
+            <div className="p-3 rounded-lg bg-secondary/30 border border-border/70 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-foreground">
+                  Servers Selected to Auto-Start on Boot / Launch (
+                  {allServers.filter((s) => s.autostart).length} of {allServers.length})
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  Only checked servers boot automatically when MCSet starts
+                </span>
+              </div>
+              {allServers.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">No servers created yet.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {allServers.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const updated = await api.updateServerProfile({
+                            ...s,
+                            autostart: !s.autostart,
+                          });
+                          setAllServers((prev) =>
+                            prev.map((item) => (item.id === updated.id ? updated : item))
+                          );
+                        } catch (err) {
+                          setNotification({ type: "error", message: String(err) });
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                        s.autostart
+                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                          : "bg-background/70 text-muted-foreground border-border hover:text-foreground"
+                      }`}
+                    >
+                      {s.name}: {s.autostart ? "Auto-Boot ON" : "Manual"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Section 4: Operation Audit Log */}
         <div className="bg-card border border-border rounded-xl p-5 space-y-4">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-400">

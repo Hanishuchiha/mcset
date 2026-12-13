@@ -13,6 +13,10 @@ pub enum ServerType {
     Arclight,
     Vanilla,
     Quilt,
+    #[serde(alias = "velocity")]
+    Velocity,
+    #[serde(alias = "bungeecord", alias = "bungee-cord", alias = "bungee_cord")]
+    BungeeCord,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +87,7 @@ pub enum ServerStatusState {
     Running,
     Stopping,
     Crashed,
+    Sleeping,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,8 +99,30 @@ pub struct ServerStatus {
     pub max_players: Option<u32>,
     pub memory_used_mb: Option<u64>,
     pub cpu_percent: Option<f32>,
+    #[serde(default)]
+    pub tps: Option<f32>,
+    #[serde(default)]
+    pub mspt: Option<f32>,
+    #[serde(default)]
+    pub restart_count: u32,
     pub exit_code: Option<i32>,
     pub error_message: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_idle_minutes() -> u16 {
+    15
+}
+
+fn default_retention_max_count() -> Option<u32> {
+    Some(10)
+}
+
+fn default_retention_max_days() -> Option<u32> {
+    Some(30)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +140,24 @@ pub struct ServerProfile {
     pub port: u16,
     pub eula_accepted: bool,
     pub autostart: bool,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub stack_role: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_restart: bool,
+    #[serde(default)]
+    pub auto_sleep_enabled: bool,
+    #[serde(default = "default_idle_minutes")]
+    pub auto_sleep_idle_minutes: u16,
+    #[serde(default)]
+    pub sleep_motd: Option<String>,
+    #[serde(default = "default_retention_max_count")]
+    pub backup_retention_max_count: Option<u32>,
+    #[serde(default = "default_retention_max_days")]
+    pub backup_retention_max_days: Option<u32>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -129,6 +174,16 @@ pub struct CreateServerRequest {
     pub port: Option<u16>,
     pub accept_eula: bool,
     pub online_mode: Option<bool>,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub stack_role: Option<String>,
+    #[serde(default)]
+    pub enable_bedrock_crossplay: Option<bool>,
+    #[serde(default)]
+    pub autostart: Option<bool>,
     // Import options
     pub import_mode: Option<String>, // "fresh" | "zip" | "directory"
     pub import_zip_path: Option<String>,
@@ -533,6 +588,226 @@ pub struct FileEntry {
     pub extension: Option<String>,
 }
 
+// -----------------------------------------------------------------------------
+// Phase 1: Crash Watchdog, AI Triage & Cron-Style Task Chains
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerCrashEvent {
+    pub server_id: String,
+    pub server_name: String,
+    pub exit_code: Option<i32>,
+    pub timestamp: i64,
+    pub log_excerpt: String,
+    pub crash_report_name: Option<String>,
+    pub crash_report_excerpt: Option<String>,
+    pub crashes_in_window: usize,
+    pub loop_guard_tripped: bool,
+    pub auto_restarting: bool,
+    pub suspected_mod_jar: Option<String>,
+    pub suspected_config_key: Option<String>,
+    pub summary: String,
+    pub recommended_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrashTriageResult {
+    pub server_id: String,
+    pub server_name: String,
+    pub timestamp: i64,
+    pub diagnosis: String,
+    pub suspected_mod_jar: Option<String>,
+    pub suspected_config_key: Option<String>,
+    pub recommended_action: Option<String>,
+    pub is_ai_generated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TaskChainStep {
+    SendCommand { command: String },
+    Delay { seconds: u64 },
+    StopServer,
+    CreateBackup { description: Option<String> },
+    StartServer,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskChain {
+    pub id: String,
+    pub server_id: String,
+    pub name: String,
+    pub cron_expr: String,
+    pub enabled: bool,
+    pub steps: Vec<TaskChainStep>,
+    pub last_run_at: Option<i64>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateTaskChainRequest {
+    pub server_id: String,
+    pub name: String,
+    pub cron_expr: String,
+    pub enabled: bool,
+    pub steps: Vec<TaskChainStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskChainExecutionEvent {
+    pub chain_id: String,
+    pub server_id: String,
+    pub chain_name: String,
+    pub step_index: usize,
+    pub total_steps: usize,
+    pub status: String, // "running" | "success" | "failed" | "cancelled"
+    pub message: String,
+    pub timestamp: i64,
+}
+
+// -----------------------------------------------------------------------------
+// Phase 2: Auto-Sleep / Wake-on-Join & Live Telemetry
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerTelemetryPoint {
+    pub server_id: String,
+    pub timestamp_ms: i64,
+    pub memory_used_mb: f64,
+    pub memory_allocated_mb: u32,
+    pub cpu_percent: f32,
+    pub tps: Option<f32>,
+    pub mspt: Option<f32>,
+    pub online_players: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemMemoryInfo {
+    pub total_ram_mb: u64,
+    pub available_ram_mb: u64,
+    pub used_ram_mb: u64,
+    pub cpu_cores: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SleepWakeEvent {
+    pub server_id: String,
+    pub server_name: String,
+    pub event_type: String, // "sleeping" | "waking" | "wake_failed"
+    pub trigger_player: Option<String>,
+    pub port: u16,
+    pub timestamp: i64,
+}
+
+// -----------------------------------------------------------------------------
+// Phase 3: Embedded Axum LAN Web Dashboard & Proxy Stack Orchestration
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum WebRole {
+    Viewer,
+    Operator,
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebUserPublic {
+    pub id: String,
+    pub username: String,
+    pub role: WebRole,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebDashboardConfig {
+    pub enabled: bool,
+    pub bind_host: String, // "127.0.0.1" | "0.0.0.0"
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebDashboardStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub bind_host: String,
+    pub port: u16,
+    pub urls: Vec<String>,
+    pub user_count: usize,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsEventEnvelope {
+    pub event: String,
+    pub payload: serde_json::Value,
+}
+
+// -----------------------------------------------------------------------------
+// Final Polish: Headless Tray Service, Backup Retention & GeyserMC Crossplay
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayCloseBehavior {
+    TrayWhenActive,
+    AlwaysTray,
+    Ask,
+}
+
+impl Default for TrayCloseBehavior {
+    fn default() -> Self {
+        Self::TrayWhenActive
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackgroundServiceConfig {
+    pub close_behavior: TrayCloseBehavior,
+    pub start_minimized: bool,
+    #[serde(default)]
+    pub launch_at_login: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackgroundServiceStatus {
+    pub close_behavior: TrayCloseBehavior,
+    pub start_minimized: bool,
+    pub launch_at_login: bool,
+    pub launch_at_login_supported: bool,
+    pub tray_supported: bool,
+    pub active_servers_count: usize,
+    pub active_sleepers_count: usize,
+    pub active_tunnels_count: usize,
+    pub web_dashboard_running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PruneBackupsResult {
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub deleted_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeyserCrossplayStatus {
+    pub supported: bool,
+    pub support_note: String,
+    pub platform_label: String,
+    pub extension_folder: String,
+    pub installed: bool,
+    pub enabled: bool,
+    pub geyser_installed: bool,
+    pub floodgate_installed: bool,
+    pub geyser_file: Option<String>,
+    pub floodgate_file: Option<String>,
+    pub bedrock_udp_port: u16,
+    pub requires_restart: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,5 +838,40 @@ mod tests {
 
         let quilt: ServerType = serde_json::from_str(r#""quilt""#).expect("Should parse 'quilt'");
         assert_eq!(quilt, ServerType::Quilt);
+
+        let velocity: ServerType =
+            serde_json::from_str(r#""velocity""#).expect("Should parse 'velocity'");
+        assert_eq!(velocity, ServerType::Velocity);
+
+        let bungee: ServerType =
+            serde_json::from_str(r#""bungeecord""#).expect("Should parse 'bungeecord'");
+        assert_eq!(bungee, ServerType::BungeeCord);
+    }
+
+    #[test]
+    fn test_task_chain_step_serde() {
+        let steps = vec![
+            TaskChainStep::SendCommand {
+                command: "/say Restarting...".to_string(),
+            },
+            TaskChainStep::Delay { seconds: 60 },
+            TaskChainStep::SendCommand {
+                command: "/save-all".to_string(),
+            },
+            TaskChainStep::StopServer,
+            TaskChainStep::CreateBackup {
+                description: Some("Scheduled nightly backup".to_string()),
+            },
+            TaskChainStep::StartServer,
+        ];
+        let json = serde_json::to_string(&steps).unwrap();
+        let parsed: Vec<TaskChainStep> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, steps);
+    }
+
+    #[test]
+    fn test_web_role_hierarchy() {
+        assert!(WebRole::Admin > WebRole::Operator);
+        assert!(WebRole::Operator > WebRole::Viewer);
     }
 }

@@ -7,7 +7,9 @@ export type ServerType =
   | "neoforge"
   | "arclight"
   | "vanilla"
-  | "quilt";
+  | "quilt"
+  | "velocity"
+  | "bungeecord";
 
 export interface MinecraftVersionEntry {
   id: string;
@@ -53,7 +55,7 @@ export interface DownloadProgressPayload {
   message: string;
 }
 
-export type ServerStatusState = "stopped" | "starting" | "running" | "stopping" | "crashed";
+export type ServerStatusState = "stopped" | "starting" | "running" | "stopping" | "crashed" | "sleeping";
 
 export interface ServerStatus {
   state: ServerStatusState;
@@ -63,6 +65,9 @@ export interface ServerStatus {
   max_players?: number | null;
   memory_used_mb?: number | null;
   cpu_percent?: number | null;
+  tps?: number | null;
+  mspt?: number | null;
+  restart_count?: number;
   exit_code?: number | null;
   error_message?: string | null;
 }
@@ -81,6 +86,15 @@ export interface ServerProfile {
   port: number;
   eula_accepted: boolean;
   autostart: boolean;
+  group_id?: string | null;
+  group_name?: string | null;
+  stack_role?: "proxy" | "backend" | string | null;
+  auto_restart?: boolean;
+  auto_sleep_enabled?: boolean;
+  auto_sleep_idle_minutes?: number;
+  sleep_motd?: string | null;
+  backup_retention_max_count?: number | null;
+  backup_retention_max_days?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -96,6 +110,11 @@ export interface CreateServerRequest {
   port?: number;
   accept_eula: boolean;
   online_mode?: boolean;
+  group_id?: string | null;
+  group_name?: string | null;
+  stack_role?: "proxy" | "backend" | string | null;
+  enable_bedrock_crossplay?: boolean;
+  autostart?: boolean;
   import_mode?: "fresh" | "zip" | "directory";
   import_zip_path?: string | null;
   existing_dir_path?: string | null;
@@ -531,4 +550,174 @@ export interface AppUpdateInstallResult {
   action: string;
   message: string;
   staged_path: string;
+}
+
+// Phase 1: Crash Watchdog, AI Crash Triage & Cron-Style Task Chains
+export interface ServerCrashEvent {
+  server_id: string;
+  server_name: string;
+  exit_code?: number | null;
+  timestamp: number;
+  log_excerpt: string;
+  crash_report_name?: string | null;
+  crash_report_excerpt?: string | null;
+  crashes_in_window: number;
+  loop_guard_tripped: boolean;
+  auto_restarting: boolean;
+  suspected_mod_jar?: string | null;
+  suspected_config_key?: string | null;
+  summary: string;
+  recommended_action?: string | null;
+}
+
+export interface CrashTriageResult {
+  server_id: string;
+  server_name: string;
+  timestamp: number;
+  diagnosis: string;
+  suspected_mod_jar?: string | null;
+  suspected_config_key?: string | null;
+  recommended_action?: string | null;
+  is_ai_generated: boolean;
+}
+
+export type TaskChainStep =
+  | { type: "send_command"; command: string }
+  | { type: "delay"; seconds: number }
+  | { type: "stop_server" }
+  | { type: "create_backup"; description?: string | null }
+  | { type: "start_server" };
+
+export interface TaskChain {
+  id: string;
+  server_id: string;
+  name: string;
+  cron_expr: string;
+  enabled: boolean;
+  steps: TaskChainStep[];
+  last_run_at?: number | null;
+  last_status?: string | null;
+  last_error?: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CreateTaskChainRequest {
+  server_id: string;
+  name: string;
+  cron_expr: string;
+  enabled: boolean;
+  steps: TaskChainStep[];
+}
+
+export interface TaskChainExecutionEvent {
+  chain_id: string;
+  server_id: string;
+  chain_name: string;
+  step_index: number;
+  total_steps: number;
+  status: string;
+  message: string;
+  timestamp: number;
+}
+
+// Phase 2: Auto-Sleep / Wake-on-Join & Telemetry
+export interface ServerTelemetryPoint {
+  server_id: string;
+  timestamp_ms: number;
+  memory_used_mb: number;
+  memory_allocated_mb: number;
+  cpu_percent: number;
+  tps?: number | null;
+  mspt?: number | null;
+  online_players: number;
+}
+
+export interface SystemMemoryInfo {
+  total_ram_mb: number;
+  available_ram_mb: number;
+  used_ram_mb: number;
+  cpu_cores: number;
+}
+
+export interface SleepWakeEvent {
+  server_id: string;
+  server_name: string;
+  event_type: "sleeping" | "waking" | "wake_failed" | string;
+  trigger_player?: string | null;
+  port: number;
+  timestamp: number;
+}
+
+// Phase 3: Embedded LAN Web Dashboard & RBAC
+export type WebRole = "viewer" | "operator" | "admin";
+
+export interface WebUserPublic {
+  id: string;
+  username: string;
+  role: WebRole;
+  created_at: number;
+}
+
+export interface WebDashboardConfig {
+  enabled: boolean;
+  bind_host: "127.0.0.1" | "0.0.0.0" | string;
+  port: number;
+}
+
+export interface WebDashboardStatus {
+  enabled: boolean;
+  running: boolean;
+  bind_host: string;
+  port: number;
+  urls: string[];
+  user_count: number;
+  last_error?: string | null;
+}
+
+export interface WebSessionUser {
+  id: string;
+  username: string;
+  role: WebRole;
+}
+
+export type TrayCloseBehavior = "tray_when_active" | "always_tray" | "ask";
+
+export interface BackgroundServiceConfig {
+  close_behavior: TrayCloseBehavior;
+  start_minimized: boolean;
+  launch_at_login: boolean;
+}
+
+export interface BackgroundServiceStatus {
+  close_behavior: TrayCloseBehavior;
+  start_minimized: boolean;
+  launch_at_login: boolean;
+  launch_at_login_supported: boolean;
+  tray_supported: boolean;
+  active_servers_count: number;
+  active_sleepers_count: number;
+  active_tunnels_count: number;
+  web_dashboard_running: boolean;
+}
+
+export interface PruneBackupsResult {
+  deleted_count: number;
+  freed_bytes: number;
+  deleted_files: string[];
+}
+
+export interface GeyserCrossplayStatus {
+  supported: boolean;
+  support_note: string;
+  platform_label: string;
+  extension_folder: string;
+  installed: boolean;
+  enabled: boolean;
+  geyser_installed: boolean;
+  floodgate_installed: boolean;
+  geyser_file?: string | null;
+  floodgate_file?: string | null;
+  bedrock_udp_port: number;
+  requires_restart: boolean;
 }

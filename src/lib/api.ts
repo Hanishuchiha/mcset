@@ -1,14 +1,26 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen } from "@tauri-apps/api/event";
 import {
   AiChatEvent,
   AiChatMessage,
   AiProviderConfig,
+  AppUpdateAsset,
+  AppUpdateContext,
+  AppUpdateDownloadResult,
+  AppUpdateInfo,
+  AppUpdateInstallResult,
+  AppUpdateProgress,
+  BackgroundServiceConfig,
+  BackgroundServiceStatus,
   BackupRecord,
   ConfigDiff,
+  CrashTriageResult,
   CreateServerRequest,
+  CreateTaskChainRequest,
   DownloadProgressPayload,
   ExtensionItem,
+  FileEntry,
+  GeyserCrossplayStatus,
   InstallModpackRequest,
   JavaRuntime,
   JdkDownloadProgress,
@@ -24,22 +36,253 @@ import {
   PendingCommandApproval,
   PortalServerStatus,
   ProviderBuildInfo,
+  PruneBackupsResult,
   ServerConfigItem,
+  ServerCrashEvent,
+  ServerPlayerData,
   ServerProfile,
   ServerStatus,
+  ServerTelemetryPoint,
   ServerType,
-  VersionManifest,
-  FileEntry,
-  ServerPlayerData,
-  WorldDetails,
-  AppUpdateAsset,
-  AppUpdateContext,
-  AppUpdateDownloadResult,
-  AppUpdateInfo,
-  AppUpdateInstallResult,
-  AppUpdateProgress,
+  SleepWakeEvent,
+  SystemMemoryInfo,
+  TaskChain,
+  TaskChainExecutionEvent,
   UpdatePackageKind,
+  VersionManifest,
+  WebDashboardConfig,
+  WebDashboardStatus,
+  WebRole,
+  WebSessionUser,
+  WebUserPublic,
+  WorldDetails,
 } from "../types";
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") return true;
+  const internals = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  return Boolean(internals);
+}
+
+const WEB_TOKEN_KEY = "mcset_web_jwt";
+let activeWebSocket: WebSocket | null = null;
+let wsReconnectTimer: number | null = null;
+const wsListeners = new Map<string, Set<(payload: unknown) => void>>();
+const unauthorizedHandlers = new Set<() => void>();
+
+function notifyUnauthorized() {
+  unauthorizedHandlers.forEach((cb) => {
+    try {
+      cb();
+    } catch {}
+  });
+}
+
+function getStoredWebToken(): string | null {
+  try {
+    return localStorage.getItem(WEB_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredWebToken(token: string | null) {
+  try {
+    if (token) {
+      localStorage.setItem(WEB_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(WEB_TOKEN_KEY);
+    }
+  } catch {}
+}
+
+function ensureWebSocketConnected() {
+  if (isTauriRuntime() || typeof window === "undefined") return;
+  const token = getStoredWebToken();
+  if (!token) return;
+  if (
+    activeWebSocket &&
+    (activeWebSocket.readyState === WebSocket.OPEN ||
+      activeWebSocket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${proto}//${window.location.host}/api/ws`;
+  const ws = new WebSocket(wsUrl);
+  activeWebSocket = ws;
+
+  ws.onopen = () => {
+    const activeTok = getStoredWebToken();
+    if (activeTok && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "auth", token: activeTok }));
+    }
+  };
+
+  ws.onmessage = (evt) => {
+    try {
+      const parsed = JSON.parse(evt.data) as { event?: string; payload?: unknown };
+      if (!parsed.event) return;
+      if (parsed.event === "auth-error") {
+        setStoredWebToken(null);
+        notifyUnauthorized();
+        return;
+      }
+      const listeners = wsListeners.get(parsed.event);
+      if (listeners) {
+        listeners.forEach((cb) => cb(parsed.payload));
+      }
+    } catch {}
+  };
+
+  ws.onclose = () => {
+    if (activeWebSocket === ws) {
+      activeWebSocket = null;
+    }
+    if (getStoredWebToken() && wsListeners.size > 0 && wsReconnectTimer === null) {
+      wsReconnectTimer = window.setTimeout(() => {
+        wsReconnectTimer = null;
+        ensureWebSocketConnected();
+      }, 2500);
+    }
+  };
+}
+
+export const webAuth = {
+  getToken: getStoredWebToken,
+  setToken: setStoredWebToken,
+  onUnauthorized: (cb: () => void) => {
+    unauthorizedHandlers.add(cb);
+    return () => {
+      unauthorizedHandlers.delete(cb);
+    };
+  },
+  status: async (): Promise<{
+    ok: boolean;
+    bind_host: string;
+    user_count: number;
+    needs_setup: boolean;
+    local_auto_login: boolean;
+  }> => {
+    const res = await fetch("/api/auth/status");
+    if (!res.ok) {
+      throw new Error("Web dashboard API unreachable");
+    }
+    return res.json();
+  },
+  tryLocalSession: async (): Promise<{ token: string; user: WebUserPublic }> => {
+    const res = await fetch("/api/auth/local-session", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Local session unavailable");
+    }
+    setStoredWebToken(data.token);
+    ensureWebSocketConnected();
+    return data;
+  },
+  setupAdmin: async (
+    username: string,
+    password: string
+  ): Promise<{ token: string; user: WebUserPublic }> => {
+    const res = await fetch("/api/auth/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed creating local admin");
+    }
+    setStoredWebToken(data.token);
+    ensureWebSocketConnected();
+    return data;
+  },
+  login: async (username: string, password: string): Promise<{ token: string; user: WebUserPublic }> => {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Sign in failed");
+    }
+    setStoredWebToken(data.token);
+    ensureWebSocketConnected();
+    return data;
+  },
+  me: async (): Promise<WebSessionUser | null> => {
+    const token = getStoredWebToken();
+    if (!token) return null;
+    const res = await fetch("/api/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      setStoredWebToken(null);
+      return null;
+    }
+    if (!res.ok) return null;
+    ensureWebSocketConnected();
+    return res.json();
+  },
+  logout: () => {
+    setStoredWebToken(null);
+    if (activeWebSocket) {
+      activeWebSocket.close();
+      activeWebSocket = null;
+    }
+  },
+};
+
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<T>(command, args);
+  }
+  const token = getStoredWebToken();
+  if (!token) {
+    notifyUnauthorized();
+    throw new Error("Authentication required for Web Dashboard");
+  }
+  const res = await fetch("/api/invoke", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ command, args: args ?? {} }),
+  });
+  if (res.status === 401) {
+    setStoredWebToken(null);
+    notifyUnauthorized();
+    throw new Error("Session expired. Please sign in again.");
+  }
+  const body = (await res.json()) as { ok: boolean; data?: T; error?: string };
+  if (!res.ok || !body.ok) {
+    throw new Error(body.error || `Command '${command}' failed`);
+  }
+  return body.data as T;
+}
+
+async function listen<T>(
+  eventName: string,
+  callback: (event: { payload: T }) => void
+): Promise<() => void> {
+  if (isTauriRuntime()) {
+    return tauriListen<T>(eventName, callback);
+  }
+  let set = wsListeners.get(eventName);
+  if (!set) {
+    set = new Set();
+    wsListeners.set(eventName, set);
+  }
+  const wrapped = (payload: unknown) => callback({ payload: payload as T });
+  set.add(wrapped);
+  ensureWebSocketConnected();
+  return () => {
+    set?.delete(wrapped);
+  };
+}
 
 export const api = {
   // Server Management
@@ -553,6 +796,204 @@ export const api = {
     return listen<AppUpdateProgress>("app-update-progress", (event) => {
       callback(event.payload);
     });
+  },
+
+  // Phase 1: Crash Watchdog, AI Crash Triage & Cron-Style Task Chains
+  disableModAndRestart: async (serverId: string, jarFileName: string): Promise<boolean> => {
+    return invoke("disable_mod_and_restart", { serverId, jarFileName });
+  },
+
+  getLatestCrash: async (serverId: string): Promise<ServerCrashEvent | null> => {
+    return invoke("get_latest_crash", { serverId });
+  },
+
+  getLatestTriage: async (serverId: string): Promise<CrashTriageResult | null> => {
+    return invoke("get_latest_triage", { serverId });
+  },
+
+  listenServerCrashed: async (callback: (evt: ServerCrashEvent) => void) => {
+    return listen<ServerCrashEvent>("server-crashed", (event) => callback(event.payload));
+  },
+
+  listenCrashLoopAlert: async (callback: (evt: ServerCrashEvent) => void) => {
+    return listen<ServerCrashEvent>("crash-loop-alert", (event) => callback(event.payload));
+  },
+
+  listenCrashTriage: async (callback: (evt: CrashTriageResult) => void) => {
+    return listen<CrashTriageResult>("server-crash-triage", (event) => callback(event.payload));
+  },
+
+  listTaskChains: async (serverId: string): Promise<TaskChain[]> => {
+    return invoke("list_task_chains", { serverId });
+  },
+
+  createTaskChain: async (req: CreateTaskChainRequest): Promise<TaskChain> => {
+    return invoke("create_task_chain", { req });
+  },
+
+  updateTaskChain: async (chain: TaskChain): Promise<TaskChain> => {
+    return invoke("update_task_chain", { chain });
+  },
+
+  toggleTaskChain: async (chainId: string, enabled: boolean): Promise<TaskChain> => {
+    return invoke("toggle_task_chain", { chainId, enabled });
+  },
+
+  deleteTaskChain: async (chainId: string): Promise<boolean> => {
+    return invoke("delete_task_chain", { chainId });
+  },
+
+  runTaskChainNow: async (chainId: string): Promise<boolean> => {
+    return invoke("run_task_chain_now", { chainId });
+  },
+
+  listenTaskChainStatus: async (callback: (evt: TaskChainExecutionEvent) => void) => {
+    return listen<TaskChainExecutionEvent>("task-chain-status", (event) => callback(event.payload));
+  },
+
+  // Phase 2: Auto-Sleep / Wake-on-Join & Telemetry Channels
+  putServerToSleep: async (serverId: string): Promise<boolean> => {
+    return invoke("put_server_to_sleep", { serverId });
+  },
+
+  wakeServerFromSleep: async (serverId: string): Promise<boolean> => {
+    return invoke("wake_server_from_sleep", { serverId });
+  },
+
+  listenSleepEvent: async (callback: (evt: SleepWakeEvent) => void) => {
+    return listen<SleepWakeEvent>("server-sleep-event", (event) => callback(event.payload));
+  },
+
+  getTelemetryHistory: async (serverId: string): Promise<ServerTelemetryPoint[]> => {
+    return invoke("get_telemetry_history", { serverId });
+  },
+
+  subscribeServerTelemetry: async (
+    serverId: string,
+    onPoint: (point: ServerTelemetryPoint) => void
+  ): Promise<() => void> => {
+    if (!isTauriRuntime()) {
+      return listen<ServerTelemetryPoint>("server-telemetry", (evt) => {
+        if (evt.payload.server_id === serverId) {
+          onPoint(evt.payload);
+        }
+      });
+    }
+
+    const internals = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ as
+      | { transformCallback?: unknown }
+      | undefined;
+    if (typeof internals?.transformCallback === "function") {
+      try {
+        const channel = new Channel<ServerTelemetryPoint>();
+        channel.onmessage = onPoint;
+        await tauriInvoke("subscribe_server_telemetry", { serverId, onEvent: channel });
+        return () => {
+          channel.onmessage = () => {};
+        };
+      } catch {
+        // Fallback silently in mock/headless test environments
+      }
+    }
+    return () => {};
+  },
+
+  getSystemMemoryInfo: async (): Promise<SystemMemoryInfo> => {
+    return invoke("get_system_memory_info");
+  },
+
+  triggerTpsProbe: async (serverId: string): Promise<boolean> => {
+    return invoke("trigger_tps_probe", { serverId });
+  },
+
+  // Phase 3: Embedded LAN Web Dashboard, RBAC & Grouped Proxy Stacks
+  getWebDashboardStatus: async (): Promise<WebDashboardStatus> => {
+    return invoke("get_web_dashboard_status");
+  },
+
+  updateWebDashboardConfig: async (config: WebDashboardConfig): Promise<WebDashboardStatus> => {
+    return invoke("update_web_dashboard_config", { config });
+  },
+
+  listWebUsers: async (): Promise<WebUserPublic[]> => {
+    return invoke("list_web_users");
+  },
+
+  createWebUser: async (
+    username: string,
+    password: string,
+    role: WebRole
+  ): Promise<WebUserPublic> => {
+    return invoke("create_web_user", { username, password, role });
+  },
+
+  updateWebUserRole: async (userId: string, role: WebRole): Promise<boolean> => {
+    return invoke("update_web_user_role", { userId, role });
+  },
+
+  resetWebUserPassword: async (userId: string, newPassword: string): Promise<boolean> => {
+    return invoke("reset_web_user_password", { userId, newPassword });
+  },
+
+  deleteWebUser: async (userId: string): Promise<boolean> => {
+    return invoke("delete_web_user", { userId });
+  },
+
+  startServerStack: async (groupId: string): Promise<string[]> => {
+    return invoke("start_server_stack", { groupId });
+  },
+
+  stopServerStack: async (groupId: string): Promise<string[]> => {
+    return invoke("stop_server_stack", { groupId });
+  },
+
+  updateServerGroup: async (
+    serverId: string,
+    groupId: string | null,
+    groupName: string | null,
+    stackRole: "proxy" | "backend" | null
+  ): Promise<ServerProfile> => {
+    return invoke("update_server_group", { serverId, groupId, groupName, stackRole });
+  },
+
+  // Final Polish: Backup Retention & Pruning, GeyserMC Crossplay & Background Tray Service
+  pruneServerBackups: async (serverId: string): Promise<PruneBackupsResult> => {
+    return invoke("prune_server_backups", { serverId });
+  },
+
+  updateBackupRetention: async (
+    serverId: string,
+    maxCount: number | null,
+    maxDays: number | null,
+    pruneNow = false
+  ): Promise<PruneBackupsResult> => {
+    return invoke("update_backup_retention", { serverId, maxCount, maxDays, pruneNow });
+  },
+
+  getGeyserStatus: async (serverId: string): Promise<GeyserCrossplayStatus> => {
+    return invoke("get_geyser_status", { serverId });
+  },
+
+  toggleGeyserCrossplay: async (
+    serverId: string,
+    enable: boolean,
+    forceUpdate = false
+  ): Promise<GeyserCrossplayStatus> => {
+    return invoke("toggle_geyser_crossplay", { serverId, enable, forceUpdate });
+  },
+
+  getBackgroundServiceStatus: async (): Promise<BackgroundServiceStatus> => {
+    return invoke("get_background_service_status");
+  },
+
+  updateBackgroundServiceConfig: async (
+    config: BackgroundServiceConfig
+  ): Promise<BackgroundServiceStatus> => {
+    return invoke("update_background_service_config", { config });
+  },
+
+  minimizeToTray: async (): Promise<boolean> => {
+    return invoke("minimize_to_tray");
   },
 };
 

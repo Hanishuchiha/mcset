@@ -64,6 +64,10 @@ export const CreateServerView: React.FC<CreateServerViewProps> = ({
   const [maxRamGb, setMaxRamGb] = useState(4);
   const [acceptEula, setAcceptEula] = useState(false);
   const [isCracked, setIsCracked] = useState(false);
+  const [enableBedrockCrossplay, setEnableBedrockCrossplay] = useState(false);
+  const [autostartOnBoot, setAutostartOnBoot] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [stackRole, setStackRole] = useState<string>("");
   const [javaPath, setJavaPath] = useState<string>("");
   const [detectedJavas, setDetectedJavas] = useState<JavaRuntime[]>([]);
   const [downloadingJdkMajor, setDownloadingJdkMajor] = useState<number | null>(null);
@@ -435,6 +439,14 @@ export const CreateServerView: React.FC<CreateServerViewProps> = ({
     });
 
     try {
+      const cleanGroupName = groupName.trim();
+      const computedGroupId = cleanGroupName
+        ? cleanGroupName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        : null;
+      const effectiveRole =
+        stackRole ||
+        (serverType === "velocity" || serverType === "bungeecord" ? "proxy" : computedGroupId ? "backend" : null);
+
       const req: CreateServerRequest = {
         name: serverName,
         server_type: serverType,
@@ -446,6 +458,14 @@ export const CreateServerView: React.FC<CreateServerViewProps> = ({
         port: Number(port),
         accept_eula: acceptEula,
         online_mode: !isCracked,
+        group_id: computedGroupId,
+        group_name: cleanGroupName || null,
+        stack_role: computedGroupId ? effectiveRole : null,
+        enable_bedrock_crossplay:
+          creationMode === "fresh" && serverType !== "vanilla" && serverType !== "forge" && serverType !== "quilt"
+            ? enableBedrockCrossplay
+            : false,
+        autostart: autostartOnBoot,
         import_mode: creationMode,
         import_zip_path: creationMode === "zip" ? importZipPath.trim() : undefined,
         existing_dir_path: creationMode === "directory" ? existingDirPath.trim() : undefined,
@@ -587,6 +607,18 @@ export const CreateServerView: React.FC<CreateServerViewProps> = ({
       title: "Vanilla",
       category: "Official",
       desc: "Official unmodded Mojang dedicated server software.",
+    },
+    {
+      type: "velocity",
+      title: "Velocity",
+      category: "Proxy",
+      desc: "High-performance PaperMC proxy for linking multi-server stacks.",
+    },
+    {
+      type: "bungeecord",
+      title: "BungeeCord",
+      category: "Proxy",
+      desc: "Classic multi-server proxy router connecting Lobby & backend realms.",
     },
   ];
 
@@ -774,6 +806,87 @@ export const CreateServerView: React.FC<CreateServerViewProps> = ({
             Allow offline launchers to join (<code className="text-[10px] text-amber-400 font-mono">online-mode=false</code>). Leave unchecked for official Mojang accounts.
           </label>
         </div>
+
+        {/* 1-Click Bedrock Crossplay (GeyserMC + Floodgate) Option */}
+        {idSuffix === "std" &&
+          creationMode === "fresh" &&
+          serverType !== "vanilla" &&
+          serverType !== "forge" &&
+          serverType !== "quilt" && (
+            <div className="flex items-start gap-3 p-3 bg-indigo-950/20 border border-indigo-500/30 rounded-xl">
+              <input
+                type="checkbox"
+                id={`geyser-${idSuffix}`}
+                disabled={loading}
+                checked={enableBedrockCrossplay}
+                onChange={(e) => setEnableBedrockCrossplay(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-border accent-emerald-500 cursor-pointer"
+              />
+              <label
+                htmlFor={`geyser-${idSuffix}`}
+                className="text-xs text-muted-foreground leading-snug cursor-pointer select-none"
+              >
+                <span className="font-semibold text-foreground block mb-0.5">
+                  Enable Bedrock Crossplay (GeyserMC + Floodgate)
+                </span>
+                Auto-install Geyser + Floodgate so console, mobile, and Windows Bedrock players can join on UDP{" "}
+                <code className="text-[10px] text-indigo-300 font-mono">19132</code> alongside Java players.
+              </label>
+            </div>
+          )}
+
+        {/* Optional Proxy Stack Group */}
+        {idSuffix === "std" && (
+          <div className="p-3 bg-secondary/25 border border-border/70 rounded-xl grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-foreground">Proxy Stack Group (Optional)</label>
+              <input
+                type="text"
+                disabled={loading}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="e.g. Survival Network"
+                className="w-full bg-background/80 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-foreground">Role in Stack</label>
+              <select
+                value={stackRole}
+                disabled={loading}
+                onChange={(e) => setStackRole(e.target.value)}
+                className="w-full bg-background/80 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
+              >
+                <option value="">Auto ({serverType === "velocity" || serverType === "bungeecord" ? "Proxy" : "Backend"})</option>
+                <option value="proxy">Proxy (Velocity / BungeeCord)</option>
+                <option value="backend">Backend (Lobby / Survival)</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* Per-Server Boot Auto-Start Option */}
+        {idSuffix === "std" && (
+          <div className="flex items-start gap-3 p-3 bg-secondary/30 border border-border/70 rounded-xl">
+            <input
+              type="checkbox"
+              id={`autostart-${idSuffix}`}
+              disabled={loading}
+              checked={autostartOnBoot}
+              onChange={(e) => setAutostartOnBoot(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-border accent-emerald-500 cursor-pointer"
+            />
+            <label
+              htmlFor={`autostart-${idSuffix}`}
+              className="text-xs text-muted-foreground leading-snug cursor-pointer select-none"
+            >
+              <span className="font-semibold text-foreground block mb-0.5">
+                Auto-Start Server on MCSet Launch / PC Boot
+              </span>
+              Automatically start only this opted-in server when MCSet opens (leave unchecked to keep unused or heavy test servers offline until started manually).
+            </label>
+          </div>
+        )}
 
         {/* EULA Agreement */}
         <div className="flex items-start gap-3 p-3 bg-secondary/40 border border-border rounded-xl">

@@ -229,6 +229,8 @@ impl SecurityPolicy {
             "mojang.com",
             "minecraft.net",
             "papermc.io",
+            "geysermc.org",
+            "md-5.net",
             "fabricmc.net",
             "minecraftforge.net",
             "neoforged.net",
@@ -329,6 +331,12 @@ mod tests {
         assert!(
             SecurityPolicy::validate_download_url(
                 "https://fill-data.papermc.io/v1/objects/123/paper.jar"
+            )
+            .is_ok()
+        );
+        assert!(
+            SecurityPolicy::validate_download_url(
+                "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot"
             )
             .is_ok()
         );

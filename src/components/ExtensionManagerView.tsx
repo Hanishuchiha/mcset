@@ -16,8 +16,9 @@ import {
   ChevronRight,
   Upload,
   ExternalLink,
+  Smartphone,
 } from "lucide-react";
-import { ExtensionItem, ModrinthProjectHit, ServerProfile } from "../types";
+import { ExtensionItem, GeyserCrossplayStatus, ModrinthProjectHit, ServerProfile } from "../types";
 import { api } from "../lib/api";
 import { ConfirmModal } from "./ConfirmModal";
 
@@ -58,6 +59,8 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
   const [installingProject, setInstallingProject] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [geyserStatus, setGeyserStatus] = useState<GeyserCrossplayStatus | null>(null);
+  const [togglingGeyser, setTogglingGeyser] = useState(false);
 
   const [notification, setNotification] = useState<{ type: "success" | "error"; message: string } | null>(
     null
@@ -74,12 +77,42 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
   const loadInstalled = async () => {
     setLoadingInstalled(true);
     try {
-      const items = await api.listExtensions(server.id);
+      const [items, gStatus] = await Promise.all([
+        api.listExtensions(server.id),
+        api.getGeyserStatus(server.id).catch(() => null),
+      ]);
       setInstalledItems(items);
+      if (gStatus) setGeyserStatus(gStatus);
     } catch (err) {
       setNotification({ type: "error", message: `Failed to load extensions: ${String(err)}` });
     } finally {
       setLoadingInstalled(false);
+    }
+  };
+
+  const handleToggleGeyser = async (nextEnable: boolean, forceUpdate = false) => {
+    setTogglingGeyser(true);
+    setNotification(null);
+    try {
+      const st = await api.toggleGeyserCrossplay(server.id, nextEnable, forceUpdate);
+      setGeyserStatus(st);
+      const items = await api.listExtensions(server.id).catch(() => null);
+      if (items) setInstalledItems(items);
+      setNotification({
+        type: "success",
+        message: forceUpdate
+          ? `Updated GeyserMC + Floodgate (${st.platform_label}) cleanly.${st.requires_restart ? " Restart server to apply." : ""}`
+          : nextEnable
+          ? `Enabled Bedrock Crossplay (GeyserMC + Floodgate) in ${st.extension_folder}/!${st.requires_restart ? " Restart server to apply." : ""}`
+          : `Disabled Bedrock Crossplay cleanly.${st.requires_restart ? " Restart server to apply." : ""}`,
+      });
+    } catch (err) {
+      setNotification({
+        type: "error",
+        message: `Bedrock crossplay toggle failed: ${String(err)}`,
+      });
+    } finally {
+      setTogglingGeyser(false);
     }
   };
 
@@ -322,6 +355,99 @@ export const ExtensionManagerView: React.FC<ExtensionManagerViewProps> = ({ serv
           </div>
         </div>
       </div>
+
+      {/* 1-Click Bedrock Crossplay (GeyserMC + Floodgate) Card */}
+      {geyserStatus && (
+        <div className="bg-card border border-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                geyserStatus.enabled
+                  ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                  : "bg-indigo-500/15 text-indigo-400 border border-indigo-500/30"
+              }`}
+            >
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs font-bold text-foreground">
+                  1-Click Bedrock Crossplay (GeyserMC + Floodgate)
+                </h3>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-secondary border border-border font-mono text-foreground">
+                  {geyserStatus.platform_label}
+                </span>
+                {geyserStatus.enabled ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">
+                    Active (UDP :{geyserStatus.bedrock_udp_port})
+                  </span>
+                ) : geyserStatus.installed ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                    Installed (Disabled)
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {geyserStatus.support_note}
+                {geyserStatus.geyser_file || geyserStatus.floodgate_file ? (
+                  <span className="ml-2 font-mono text-[10px] text-slate-300">
+                    [{[geyserStatus.geyser_file, geyserStatus.floodgate_file].filter(Boolean).join(" + ")}]
+                  </span>
+                ) : null}
+              </p>
+              {geyserStatus.supported && (
+                <p className="text-[10px] text-muted-foreground/80">
+                  Note: Portal tunnels carry Java TCP traffic; Bedrock Edition connects over UDP port {geyserStatus.bedrock_udp_port} (LAN / router UDP forward).
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {geyserStatus.supported ? (
+              <>
+                {geyserStatus.installed && (
+                  <button
+                    type="button"
+                    disabled={togglingGeyser}
+                    onClick={() => handleToggleGeyser(true, true)}
+                    className="px-3 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                    title="Download latest GeyserMC + Floodgate builds with SHA-256 verification"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${togglingGeyser ? "animate-spin" : ""}`} />
+                    <span>Update</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={togglingGeyser}
+                  onClick={() => handleToggleGeyser(!geyserStatus.enabled, false)}
+                  className={`px-3.5 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+                    geyserStatus.enabled
+                      ? "bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30"
+                      : "bg-emerald-500 hover:bg-emerald-400 text-background shadow-sm"
+                  }`}
+                >
+                  {togglingGeyser ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Installing...</span>
+                    </>
+                  ) : geyserStatus.enabled ? (
+                    <span>Disable Crossplay</span>
+                  ) : (
+                    <span>Enable Crossplay</span>
+                  )}
+                </button>
+              </>
+            ) : (
+              <span className="text-[11px] px-2.5 py-1 rounded bg-secondary text-muted-foreground border border-border">
+                Unsupported Loader
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Notifications */}
       {isVanillaServer && (

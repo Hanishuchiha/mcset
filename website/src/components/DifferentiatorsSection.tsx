@@ -1,4 +1,4 @@
-import { Cpu, Globe, Package, Sparkles } from 'lucide-react';
+import { Activity, Clock, Globe, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 
 const DIFFERENTIATORS = [
   {
@@ -13,35 +13,55 @@ const DIFFERENTIATORS = [
   {
     icon: Sparkles,
     accent: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10',
-    tag: '39 MCP Tools + OpenRouter',
-    title: 'Free AI Technician with Guardrails',
+    tag: '49 MCP Tools + OpenRouter',
+    title: 'Free AI Technician & Crash Triage',
     description:
-      '1-click OpenRouter OAuth login (works with :free models like gemma-4-31b-it:free or local Ollama) backed by cryptographic SHA-256 single-use approval modals before any destructive file or console edit.',
-    highlights: ['Inspects live logs, mods & configs', 'Diff previews before writing files', 'Single-use UUID approval gates'],
+      '1-click OpenRouter OAuth (works with :free models or local Ollama) backed by SHA-256 single-use approval gates—plus automatic AI crash log diagnosis with a 1-click Disable Mod & Restart fix.',
+    highlights: ['Auto-diagnoses latest.log & crash reports', 'Diff previews before writing files', 'Single-use UUID approval gates'],
   },
   {
-    icon: Package,
+    icon: Smartphone,
+    accent: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10',
+    tag: 'GeyserMC + Floodgate',
+    title: '1-Click Java + Bedrock Crossplay',
+    description:
+      'Enable GeyserMC and Floodgate with a single switch across Paper, Purpur, Velocity, BungeeCord, Fabric, and NeoForge so Xbox, PlayStation, Switch, iOS, and Android players join seamlessly.',
+    highlights: ['SHA-256 verified official builds', 'Enable right at server creation', 'Automatic .jar toggle & updates'],
+  },
+  {
+    icon: Activity,
+    accent: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
+    tag: 'Auto-Sleep + Live Graphs',
+    title: 'Wake-on-Join & Real-Time Telemetry',
+    description:
+      'Stop wasting RAM when empty: Auto-Sleep frees the JVM and answers server pings with a custom sleeping MOTD—waking Java the instant a player joins—while streaming live RAM, CPU, and TPS/MSPT graphs.',
+    highlights: ['VarInt ping & wake proxy', '1.5s Tauri Channel sparklines', 'Console TPS / overload parsing'],
+  },
+  {
+    icon: Clock,
     accent: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
-    tag: 'Modrinth + Eclipse Temurin',
-    title: '1-Click Modpacks & Smart Java Auto-Fix',
+    tag: 'Watchdog + Cron + Retention',
+    title: 'Self-Healing Automation & Pruning',
     description:
-      'Install plugins or drop any Modrinth .mrpack file — MCSet automatically filters client-only mods and silently provisions isolated Eclipse Temurin Java 8, 17, or 21 via Adoptium.',
-    highlights: ['Client-side mod exclusion built in', 'No global PATH pollution', 'Direct Modrinth search & install'],
+      'Protected by a 3-in-60s Crash Loop Guard, multi-step cron task chains (Broadcast -> Delay -> Save -> Stop -> Backup -> Start), and automatic SSD snapshot retention pruning by count or age.',
+    highlights: ['Multi-step SQLite cron chains', 'Zero-SSD-bloat backup pruning', 'Auto-Start proxies & backends'],
   },
   {
-    icon: Cpu,
+    icon: ShieldCheck,
     accent: 'text-purple-400 border-purple-500/30 bg-purple-500/10',
-    tag: 'Rust + Tauri v2',
-    title: 'Native Speed, Low RAM Overhead',
+    tag: 'LAN Web + Stacks + Daemon',
+    title: 'LAN Web Panel, Stacks & System Tray',
     description:
-      'Built natively in Rust + Tauri v2 (~19.7 MB portable executable, ~4.8 MB installer) so all your RAM stays dedicated to the Minecraft JVM — complete with 1-click Aikar’s flags and visual server.properties diffs.',
-    highlights: ['Zero heavy Electron browser tax', '1-click Aikar G1GC JVM tuning', 'Snapshot backups & world controls'],
+      'Manage Velocity/BungeeCord + backend stacks with shared memory budgets, monitor from your phone over the optional Axum LAN Web Dashboard (JWT + RBAC), and keep servers alive minimized in the system tray.',
+    highlights: ['Viewer / Operator / Admin RBAC', 'Launch minimized at OS login', 'Built in Rust + Tauri v2'],
   },
 ];
 
 const SUPPORTED_ENGINES = [
   'Paper',
   'Purpur',
+  'Velocity',
+  'BungeeCord',
   'Fabric',
   'NeoForge',
   'Forge',
@@ -65,7 +85,7 @@ export function DifferentiatorsSection() {
           </p>
         </div>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-2">
+        <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {DIFFERENTIATORS.map((card) => {
             const Icon = card.icon;
             return (
@@ -105,7 +125,7 @@ export function DifferentiatorsSection() {
         {/* Supported Engines Strip */}
         <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800/80 bg-[#070b12] px-5 py-4">
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            7 Supported Server Engines
+            9 Supported Engines &amp; Proxies
           </div>
           <div className="flex flex-wrap gap-2">
             {SUPPORTED_ENGINES.map((engine) => (

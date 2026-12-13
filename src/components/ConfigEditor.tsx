@@ -21,6 +21,9 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
   const [editedValues, setEditedValues] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const getDefaultRawFile = (type: ServerProfile["server_type"]) =>
+    type === "velocity" ? "velocity.toml" : type === "bungeecord" ? "config.yml" : "server.properties";
+  const [selectedRawFile, setSelectedRawFile] = useState<string>(getDefaultRawFile(server.server_type));
   const [rawContent, setRawContent] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,7 +32,39 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadConfig = async () => {
+  const rawConfigCandidates = (() => {
+    const base: string[] = [];
+    if (server.server_type === "velocity") {
+      base.push("velocity.toml", "plugins/Geyser-Velocity/config.yml", "user_jvm_args.txt");
+    } else if (server.server_type === "bungeecord") {
+      base.push("config.yml", "plugins/Geyser-BungeeCord/config.yml", "user_jvm_args.txt");
+    } else {
+      base.push("server.properties");
+      if (server.server_type === "paper" || server.server_type === "purpur" || server.server_type === "spigot") {
+        base.push("bukkit.yml", "spigot.yml", "config/paper-global.yml", "config/paper-world-defaults.yml");
+        if (server.server_type === "purpur") base.push("purpur.yml");
+        base.push("plugins/Geyser-Spigot/config.yml");
+      }
+      if (server.server_type === "fabric") {
+        base.push("config/Geyser-Fabric/config.yml");
+      } else if (server.server_type === "neoforge") {
+        base.push("config/Geyser-NeoForge/config.yml");
+      }
+      base.push("user_jvm_args.txt", "eula.txt");
+    }
+    return base;
+  })();
+
+  const loadRawFile = async (fileName: string) => {
+    try {
+      const raw = await api.readRawConfig(server.id, fileName);
+      setRawContent(raw);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const loadConfig = async (rawTarget = selectedRawFile) => {
     setLoading(true);
     setError(null);
     try {
@@ -41,7 +76,7 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
       }
       setEditedValues(initialMap);
 
-      const raw = await api.readRawConfig(server.id, "server.properties");
+      const raw = await api.readRawConfig(server.id, rawTarget);
       setRawContent(raw);
     } catch (err) {
       setError(String(err));
@@ -51,8 +86,10 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
   };
 
   useEffect(() => {
-    loadConfig();
-  }, [server.id]);
+    const def = getDefaultRawFile(server.server_type);
+    setSelectedRawFile(def);
+    loadConfig(def);
+  }, [server.id, server.server_type]);
 
   const categories = [
     "All",
@@ -104,10 +141,10 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
     setSaving(true);
     setError(null);
     try {
-      await api.writeRawConfig(server.id, "server.properties", rawContent);
-      setSuccessMessage("Raw server.properties saved successfully.");
+      await api.writeRawConfig(server.id, selectedRawFile, rawContent);
+      setSuccessMessage(`Raw ${selectedRawFile} saved successfully.`);
       setTimeout(() => setSuccessMessage(null), 3000);
-      await loadConfig();
+      await loadConfig(selectedRawFile);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -339,18 +376,34 @@ export const ConfigEditor: React.FC<ConfigEditorProps> = ({ server }) => {
       ) : (
         /* Raw Editor */
         <div className="flex-1 bg-card border border-border rounded-xl flex flex-col overflow-hidden">
-          <div className="px-4 py-2.5 bg-secondary/30 border-b border-border flex items-center justify-between text-xs text-muted-foreground">
-            <span className="flex items-center gap-2">
-              <FileCode className="w-4 h-4 text-emerald-400" />
-              Editing <code className="text-emerald-400">server.properties</code>
-            </span>
+          <div className="px-4 py-2.5 bg-secondary/30 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2">
+              <FileCode className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Editing</span>
+              <select
+                aria-label="Raw config file selector"
+                value={selectedRawFile}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSelectedRawFile(next);
+                  loadRawFile(next);
+                }}
+                className="bg-background/80 border border-border rounded px-2 py-1 text-xs font-mono text-emerald-400"
+              >
+                {rawConfigCandidates.map((fname) => (
+                  <option key={fname} value={fname}>
+                    {fname}
+                  </option>
+                ))}
+              </select>
+            </div>
             <span>Automatic timestamped backup made on save</span>
           </div>
           <textarea
             value={rawContent}
             onChange={(e) => setRawContent(e.target.value)}
             className="flex-1 p-4 bg-black/80 text-foreground font-mono text-xs focus:outline-none resize-none leading-relaxed"
-            placeholder="# server.properties content..."
+            placeholder={`# ${selectedRawFile} content...`}
           />
         </div>
       )}

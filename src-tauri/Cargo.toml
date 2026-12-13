@@ -1,7 +1,7 @@
 [package]
 name = "mcset"
 version = "0.1.0"
-description = "Cross-Platform Minecraft Server Management Platform"
+description = "Cross-platform Minecraft server manager with Portal zero-port-forwarding tunnels, GeyserMC Bedrock crossplay, Auto-Sleep Wake-on-Join, LAN Web Dashboard, System Tray daemon, and 49 AI MCP tools"
 authors = ["Hanishuchiha"]
 edition = "2024"
 rust-version = "1.90"
@@ -15,7 +15,7 @@ tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
 rfd = "0.15"
-tauri = { version = "2.2", features = [] }
+tauri = { version = "2.2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -39,3 +39,11 @@ walkdir = "2.5"
 futures-util = "0.3"
 log = "0.4"
 tauri-plugin-log = "2"
+sysinfo = "0.33"
+tokio-cron-scheduler = "0.13"
+tokio-util = "0.7"
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+jsonwebtoken = "9"
+rand = "0.8"
+subtle = "2"

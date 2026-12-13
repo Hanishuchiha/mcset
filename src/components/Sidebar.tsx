@@ -19,9 +19,11 @@ import {
   ChevronDown,
   Check,
   Search,
+  Clock,
+  Minimize2,
 } from "lucide-react";
-import { ServerProfile, ServerStatus } from "../types";
-import { api } from "../lib/api";
+import { ServerProfile, ServerStatus, WebSessionUser } from "../types";
+import { api, isTauriRuntime } from "../lib/api";
 
 interface SidebarProps {
   currentTab: string;
@@ -36,6 +38,8 @@ interface SidebarProps {
   isStartingOrStopping: boolean;
   isAiActive?: boolean;
   onError?: (msg: string) => void;
+  webSession?: WebSessionUser | null;
+  onWebLogout?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -51,11 +55,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isStartingOrStopping,
   isAiActive = false,
   onError,
+  webSession = null,
+  onWebLogout,
 }) => {
   const isRunning = serverStatus?.state === "running";
   const isStarting = serverStatus?.state === "starting";
   const isStopping = serverStatus?.state === "stopping";
   const isCrashed = serverStatus?.state === "crashed";
+  const isSleeping = serverStatus?.state === "sleeping";
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -89,6 +96,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (t.includes("fabric")) return "bg-cyan-500/15 text-cyan-400 border-cyan-500/30";
     if (t.includes("quilt")) return "bg-indigo-500/15 text-indigo-400 border-indigo-500/30";
     if (t.includes("forge")) return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+    if (t.includes("velocity")) return "bg-violet-500/15 text-violet-300 border-violet-500/30";
+    if (t.includes("bungeecord")) return "bg-orange-500/15 text-orange-300 border-orange-500/30";
     if (t.includes("modpack") || t.includes("modrinth") || t.includes("curseforge"))
       return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
     return "bg-zinc-500/15 text-zinc-300 border-zinc-500/30";
@@ -114,6 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "config", label: "Configuration", icon: Sliders, requiresServer: true },
     { id: "extensions", label: "Mods & Plugins", icon: Package, requiresServer: true },
     { id: "backups", label: "Backups", icon: HardDrive, requiresServer: true },
+    { id: "automation", label: "Automation", icon: Clock, requiresServer: true },
     { id: "ai", label: "AI Technician", icon: Bot },
     { id: "settings", label: "Settings", icon: Settings },
   ];
@@ -184,6 +194,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       ? "bg-amber-400 animate-spin"
                       : isStopping
                       ? "bg-orange-400"
+                      : isSleeping
+                      ? "bg-indigo-400 animate-pulse"
                       : isCrashed
                       ? "bg-rose-500"
                       : "bg-muted-foreground/40"
@@ -326,6 +338,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ? "bg-amber-400 animate-spin"
                     : isStopping
                     ? "bg-orange-400 animate-pulse"
+                    : isSleeping
+                    ? "bg-indigo-400 animate-pulse"
                     : isCrashed
                     ? "bg-rose-500"
                     : "bg-muted-foreground/40"
@@ -336,6 +350,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? "Starting..."
                   : isStopping
                   ? "Stopping..."
+                  : isSleeping
+                  ? "Sleeping (Wake Ready)"
                   : isRunning
                   ? `Port :${activeServer.port}`
                   : isCrashed
@@ -423,14 +439,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Footer Info / Safety status */}
-      <div className="p-3 border-t border-border bg-secondary/20 text-[11px] text-muted-foreground space-y-1">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5">
-            <Activity className="w-3 h-3 text-emerald-400" />
-            Sandbox Protected
-          </span>
-          <span className="text-[10px] text-emerald-400 font-mono">MCP Ready</span>
-        </div>
+      <div className="p-3 border-t border-border bg-secondary/20 text-[11px] text-muted-foreground space-y-1.5">
+        {webSession ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-[10px] text-emerald-300">
+              {webSession.username} ({webSession.role})
+            </span>
+            {onWebLogout && (
+              <button
+                type="button"
+                onClick={onWebLogout}
+                className="text-[10px] px-1.5 py-0.5 rounded bg-secondary hover:bg-rose-500/20 text-muted-foreground hover:text-rose-300 border border-border"
+              >
+                Sign Out
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Activity className="w-3 h-3 text-emerald-400" />
+                Sandbox Protected
+              </span>
+              <span className="text-[10px] text-emerald-400 font-mono">MCP Ready</span>
+            </div>
+            {isTauriRuntime() && (
+              <button
+                type="button"
+                onClick={() => api.minimizeToTray().catch(() => {})}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-secondary/70 hover:bg-secondary border border-border/80 text-[11px] font-medium text-foreground/85 hover:text-foreground flex items-center justify-center gap-1.5 transition-colors"
+                title="Hide window to system tray while keeping servers & LAN dashboard running"
+              >
+                <Minimize2 className="w-3 h-3 text-emerald-400" />
+                <span>Minimize to Tray</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

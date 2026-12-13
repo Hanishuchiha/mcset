@@ -122,7 +122,15 @@ pub fn guard_child_process<T: std::os::windows::io::AsRawHandle>(child: &T) {
     windows_job::assign_to_job(child.as_raw_handle());
 }
 
+#[cfg(target_os = "windows")]
+pub fn guard_raw_handle(handle: std::os::windows::io::RawHandle) {
+    windows_job::assign_to_job(handle);
+}
+
 #[cfg(not(target_os = "windows"))]
 pub fn guard_child_process<T>(_child: &T) {
     // Non-Windows platforms rely on Unix signal handlers and parent death hooks
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn guard_raw_handle(_handle: ()) {}

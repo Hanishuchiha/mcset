@@ -21,7 +21,7 @@ export function Footer({ onOpenAllPlatforms }: FooterProps) {
             <div>
               <div className="text-sm font-bold text-white">MCSet {APP_VERSION}</div>
               <div className="text-xs text-slate-400">
-                Free Local Minecraft Server Hosting • Built in Rust + Tauri v2
+                Free Local Minecraft Server Hosting • Java + Bedrock Crossplay • 49 MCP Tools • Rust + Tauri v2
               </div>
             </div>
           </div>

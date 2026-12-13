@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { Server, AlertTriangle, ArrowUpCircle, Loader2, X } from "lucide-react";
+import { Server, AlertTriangle, ArrowUpCircle, Loader2, X, ShieldAlert, Bot, Wrench } from "lucide-react";
 import { Sidebar } from "./components/Sidebar";
 import { ServerList } from "./components/ServerList";
 import { ConsoleView } from "./components/ConsoleView";
@@ -14,6 +13,9 @@ import { TunnelView } from "./components/TunnelView";
 import { AiAssistantView } from "./components/AiAssistantView";
 import { SettingsView } from "./components/SettingsView";
 import { CreateServerView } from "./components/CreateServerView";
+import { AutomationView } from "./components/AutomationView";
+import { WebLoginScreen } from "./components/WebLoginScreen";
+import { TitleBar } from "./components/TitleBar";
 import { AppUpdateModal } from "./components/AppUpdateModal";
 import {
   AppUpdateContext,
@@ -21,10 +23,13 @@ import {
   AppUpdateInfo,
   AppUpdateInstallResult,
   AppUpdateProgress,
+  CrashTriageResult,
+  ServerCrashEvent,
   ServerProfile,
   ServerStatus,
+  WebSessionUser,
 } from "./types";
-import { api } from "./lib/api";
+import { api, isTauriRuntime, webAuth } from "./lib/api";
 
 export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>("servers");
@@ -42,11 +47,18 @@ export const App: React.FC = () => {
   };
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [isAiActive, setIsAiActive] = useState(false);
+  const [webAuthChecked, setWebAuthChecked] = useState(isTauriRuntime());
+  const [webSession, setWebSession] = useState<WebSessionUser | null>(null);
+  const [crashAlert, setCrashAlert] = useState<ServerCrashEvent | null>(null);
+  const [crashTriage, setCrashTriage] = useState<CrashTriageResult | null>(null);
+  const [disablingMod, setDisablingMod] = useState(false);
 
   interface ShutdownRequestData {
     running_servers: string[];
     running_server_ids: string[];
     running_tunnels: string[];
+    sleepers_count?: number;
+    web_dashboard_running?: boolean;
     count: number;
   }
   const [shutdownData, setShutdownData] = useState<ShutdownRequestData | null>(null);
@@ -134,22 +146,78 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!isTauriRuntime()) {
+      const unsub = webAuth.onUnauthorized(() => {
+        setWebSession(null);
+      });
+      webAuth
+        .me()
+        .then(async (u) => {
+          if (u) {
+            setWebSession(u);
+            return;
+          }
+          const st = await webAuth.status().catch(() => null);
+          if (st?.local_auto_login) {
+            const localSess = await webAuth.tryLocalSession().catch(() => null);
+            if (localSess) {
+              setWebSession({
+                id: localSess.user.id,
+                username: localSess.user.username,
+                role: localSess.user.role,
+              });
+              return;
+            }
+          }
+          setWebSession(null);
+        })
+        .catch(() => setWebSession(null))
+        .finally(() => setWebAuthChecked(true));
+      return () => unsub();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime() && !webSession) return;
+
     loadServers();
 
-    // Real-time listener for servers created, deleted, or updated by AI or backend operations
     let unlisten: (() => void) | undefined;
-    listen("servers-changed", () => {
-      loadServers();
+    let unlistenShutdown: (() => void) | undefined;
+    let unlistenCrash: (() => void) | undefined;
+    let unlistenLoop: (() => void) | undefined;
+    let unlistenTriage: (() => void) | undefined;
+
+    if (isTauriRuntime()) {
+      import("@tauri-apps/api/event").then(({ listen }) => {
+        listen("servers-changed", () => loadServers()).then((fn) => {
+          unlisten = fn;
+        });
+        listen<ShutdownRequestData>("app-close-requested", (e) => {
+          setShutdownData(e.payload);
+        }).then((fn) => {
+          unlistenShutdown = fn;
+        });
+      });
+    }
+
+    api.listenServerCrashed((evt) => {
+      setCrashAlert(evt);
+      setCrashTriage(null);
     }).then((fn) => {
-      unlisten = fn;
+      unlistenCrash = fn;
     });
 
-    // Listener for window close with running servers
-    let unlistenShutdown: (() => void) | undefined;
-    listen<ShutdownRequestData>("app-close-requested", (e) => {
-      setShutdownData(e.payload);
+    api.listenCrashLoopAlert((evt) => {
+      setCrashAlert(evt);
     }).then((fn) => {
-      unlistenShutdown = fn;
+      unlistenLoop = fn;
+    });
+
+    api.listenCrashTriage((triage) => {
+      setCrashTriage(triage);
+    }).then((fn) => {
+      unlistenTriage = fn;
     });
 
     // Also poll every 3 seconds for guaranteed live sync across all tabs
@@ -160,9 +228,12 @@ export const App: React.FC = () => {
     return () => {
       if (unlisten) unlisten();
       if (unlistenShutdown) unlistenShutdown();
+      if (unlistenCrash) unlistenCrash();
+      if (unlistenLoop) unlistenLoop();
+      if (unlistenTriage) unlistenTriage();
       clearInterval(interval);
     };
-  }, []);
+  }, [webSession]);
 
   const handleProfileUpdated = (updated: ServerProfile) => {
     setServers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
@@ -301,6 +372,7 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!isTauriRuntime()) return;
     handleCheckForUpdates(false);
 
     let unlistenProgress: (() => void) | undefined;
@@ -452,24 +524,60 @@ export const App: React.FC = () => {
     }
   };
 
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground font-sans">
-      <Sidebar
-        currentTab={currentTab}
-        setCurrentTab={setCurrentTab}
-        servers={servers}
-        activeServer={activeServer}
-        setActiveServer={handleSetActiveServer}
-        serverStatus={serverStatus}
-        onOpenCreateModal={(cat) => openCreateView(cat || "standard")}
-        onStartServer={() => handleStartServer()}
-        onStopServer={() => handleStopServer()}
-        isStartingOrStopping={isStartingOrStopping}
-        isAiActive={isAiActive}
-        onError={setGlobalError}
-      />
+  const handleDisableModAndRestart = async () => {
+    const jar = crashTriage?.suspected_mod_jar || crashAlert?.suspected_mod_jar;
+    const serverId = crashTriage?.server_id || crashAlert?.server_id;
+    if (!jar || !serverId) return;
+    setDisablingMod(true);
+    try {
+      await api.disableModAndRestart(serverId, jar);
+      setCrashAlert(null);
+      setCrashTriage(null);
+    } catch (err) {
+      setGlobalError(`Failed to disable mod & restart: ${String(err)}`);
+    } finally {
+      setDisablingMod(false);
+    }
+  };
 
-      <main className="flex-1 flex flex-col h-full overflow-hidden">
+  if (!isTauriRuntime()) {
+    if (!webAuthChecked) {
+      return (
+        <div className="flex h-screen w-screen items-center justify-center bg-background text-muted-foreground text-xs">
+          Checking session...
+        </div>
+      );
+    }
+    if (!webSession) {
+      return <WebLoginScreen onSignedIn={(u) => setWebSession(u)} />;
+    }
+  }
+
+  return (
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground font-sans">
+      <TitleBar activeServerName={activeServer?.name ?? null} />
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <Sidebar
+          currentTab={currentTab}
+          setCurrentTab={setCurrentTab}
+          servers={servers}
+          activeServer={activeServer}
+          setActiveServer={handleSetActiveServer}
+          serverStatus={serverStatus}
+          onOpenCreateModal={(cat) => openCreateView(cat || "standard")}
+          onStartServer={() => handleStartServer()}
+          onStopServer={() => handleStopServer()}
+          isStartingOrStopping={isStartingOrStopping}
+          isAiActive={isAiActive}
+          onError={setGlobalError}
+          webSession={webSession}
+          onWebLogout={() => {
+            webAuth.logout();
+            setWebSession(null);
+          }}
+        />
+
+        <main className="flex-1 flex flex-col h-full overflow-hidden">
         {updateInfo?.update_available && !isBannerDismissed && (
           <div className="px-5 pt-2.5 pb-1.5 flex items-center justify-end bg-background/80 border-b border-border/50 shrink-0">
             <div className="inline-flex items-center rounded-full bg-emerald-500/15 border border-emerald-500/40 shadow-sm shadow-emerald-500/10 overflow-hidden">
@@ -527,6 +635,82 @@ export const App: React.FC = () => {
             >
               &times;
             </button>
+          </div>
+        )}
+
+        {/* Watchdog Crash Alert & AI Triage Toast Banner */}
+        {crashAlert && (
+          <div className="mx-6 mt-4 p-4 rounded-xl border border-rose-500/40 bg-rose-950/30 shadow-lg space-y-2.5 shrink-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <div className="p-2 rounded-lg bg-rose-500/20 text-rose-300 shrink-0">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-rose-300">
+                      {crashAlert.loop_guard_tripped
+                        ? `Crash Loop Guard Triggered (${crashAlert.crashes_in_window} crashes in 60s)`
+                        : `${crashAlert.server_name} Crashed Unexpectedly`}
+                    </span>
+                    {crashAlert.auto_restarting && !crashAlert.loop_guard_tripped && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 font-mono">
+                        Auto-Restarting...
+                      </span>
+                    )}
+                    {crashTriage?.is_ai_generated && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 font-mono inline-flex items-center gap-1">
+                        <Bot className="w-3 h-3" /> AI Triage
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-rose-100/90 leading-relaxed">
+                    {crashTriage?.diagnosis || crashAlert.summary}
+                  </p>
+                  {(crashTriage?.recommended_action || crashAlert.recommended_action) && (
+                    <p className="text-[11px] text-rose-200/75">
+                      Recommended: {crashTriage?.recommended_action || crashAlert.recommended_action}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {(crashTriage?.suspected_mod_jar || crashAlert.suspected_mod_jar) && (
+                  <button
+                    type="button"
+                    onClick={handleDisableModAndRestart}
+                    disabled={disablingMod}
+                    className="px-3 py-1.5 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    {disablingMod
+                      ? "Disabling..."
+                      : `Disable ${crashTriage?.suspected_mod_jar || crashAlert.suspected_mod_jar} & Restart`}
+                  </button>
+                )}
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentTab("ai")}
+                    className="px-2.5 py-1.5 text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground border border-border rounded-lg flex items-center gap-1"
+                  >
+                    <Bot className="w-3.5 h-3.5 text-emerald-400" /> AI Technician
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCrashAlert(null);
+                    setCrashTriage(null);
+                  }}
+                  aria-label="Dismiss crash alert"
+                  className="p-1.5 text-rose-300 hover:text-white rounded-lg hover:bg-rose-500/20"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -597,11 +781,18 @@ export const App: React.FC = () => {
         )}
 
         {currentTab === "backups" && activeServer && (
-          <BackupManagerView server={activeServer} />
+          <BackupManagerView server={activeServer} onProfileUpdated={handleProfileUpdated} />
+        )}
+
+        {currentTab === "automation" && activeServer && (
+          <AutomationView
+            server={activeServer}
+            onProfileUpdated={handleProfileUpdated}
+          />
         )}
 
         {/* Friendly placeholder when user visits a server view without a server selected */}
-        {["console", "players", "worlds", "files", "tunnel", "config", "extensions", "backups"].includes(currentTab) && !activeServer && (
+        {["console", "players", "worlds", "files", "tunnel", "config", "extensions", "backups", "automation"].includes(currentTab) && !activeServer && (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-card/20 space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-secondary flex items-center justify-center text-muted-foreground border border-border">
               <Server className="w-7 h-7" />
@@ -661,6 +852,7 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+      </div>
 
       {/* GitHub Release In-App Updater Modal */}
       <AppUpdateModal
@@ -718,17 +910,28 @@ export const App: React.FC = () => {
             </div>
 
             <p className="text-xs text-rose-400/90 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5">
-              ⚠️ Closing MCSet now will stop active server processes and disconnect online players.
+              Closing MCSet now will stop active server processes, sleep listeners, and the LAN dashboard.
             </p>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShutdownData(null)}
                 disabled={isShuttingDown}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground transition-colors disabled:opacity-50"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-secondary hover:bg-secondary/80 text-foreground transition-colors disabled:opacity-50"
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isShuttingDown}
+                onClick={async () => {
+                  setShutdownData(null);
+                  await api.minimizeToTray().catch(() => {});
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition-colors disabled:opacity-50"
+              >
+                Minimize to Tray
               </button>
               <button
                 type="button"
@@ -743,9 +946,9 @@ export const App: React.FC = () => {
                   }
                 }}
                 disabled={isShuttingDown}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50"
               >
-                {isShuttingDown ? "Stopping Servers & Exiting..." : "Stop Servers & Exit"}
+                {isShuttingDown ? "Stopping & Exiting..." : "Stop All & Exit"}
               </button>
             </div>
           </div>
