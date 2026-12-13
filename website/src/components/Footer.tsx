@@ -1,11 +1,20 @@
 import { Download, ExternalLink, Github, Shield } from 'lucide-react';
-import { APP_VERSION, GITHUB_ISSUES_URL, GITHUB_RELEASE_TAG_URL, GITHUB_REPO_URL } from '../config/releases';
+import {
+  APP_VERSION,
+  GITHUB_ISSUES_URL,
+  GITHUB_RELEASE_TAG_URL,
+  GITHUB_REPO_URL,
+  LiveRepoStats,
+} from '../config/releases';
 
 interface FooterProps {
+  stats: LiveRepoStats;
   onOpenAllPlatforms: () => void;
 }
 
-export function Footer({ onOpenAllPlatforms }: FooterProps) {
+export function Footer({ stats, onOpenAllPlatforms }: FooterProps) {
+  const version = stats.latestVersion || APP_VERSION;
+  const releaseUrl = stats.releaseUrl || GITHUB_RELEASE_TAG_URL;
   return (
     <footer className="bg-[#030712] py-10">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
@@ -19,7 +28,7 @@ export function Footer({ onOpenAllPlatforms }: FooterProps) {
               className="h-8 w-8 rounded-lg border border-slate-700/80"
             />
             <div>
-              <div className="text-sm font-bold text-white">MCSet {APP_VERSION}</div>
+              <div className="text-sm font-bold text-white">MCSet {version}</div>
               <div className="text-xs text-slate-400">
                 Free Local Minecraft Server Hosting • Java + Bedrock Crossplay • 49 MCP Tools • Rust + Tauri v2
               </div>
@@ -45,7 +54,7 @@ export function Footer({ onOpenAllPlatforms }: FooterProps) {
               GitHub Repository
             </a>
             <a
-              href={GITHUB_RELEASE_TAG_URL}
+              href={releaseUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 transition-colors hover:text-white"

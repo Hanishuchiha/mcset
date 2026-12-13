@@ -13,6 +13,9 @@ export function App() {
     totalDownloads: null,
     stars: null,
     loaded: false,
+    latestVersion: null,
+    releaseUrl: null,
+    assets: null,
   });
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -34,8 +37,8 @@ export function App() {
         <DifferentiatorsSection />
         <InteractiveShowcase />
       </main>
-      <Footer onOpenAllPlatforms={() => setModalOpen(true)} />
-      <AllPlatformsModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <Footer stats={stats} onOpenAllPlatforms={() => setModalOpen(true)} />
+      <AllPlatformsModal open={modalOpen} stats={stats} onClose={() => setModalOpen(false)} />
     </div>
   );
 }

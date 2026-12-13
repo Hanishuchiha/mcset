@@ -25,17 +25,21 @@ export interface LiveRepoStats {
   totalDownloads: number | null;
   stars: number | null;
   loaded: boolean;
+  latestVersion: string | null;
+  releaseUrl: string | null;
+  assets: readonly ReleaseAsset[] | null;
 }
 
 export const SITE_URL = 'https://hanishuchiha.github.io/mcset/';
 export const APP_VERSION = 'v0.2.0';
 export const GITHUB_REPO_URL = 'https://github.com/Hanishuchiha/mcset';
-export const GITHUB_RELEASE_TAG_URL = `${GITHUB_REPO_URL}/releases/tag/${APP_VERSION}`;
+export const GITHUB_LATEST_RELEASE_URL = `${GITHUB_REPO_URL}/releases/latest`;
+export const GITHUB_RELEASE_TAG_URL = GITHUB_LATEST_RELEASE_URL;
 export const GITHUB_ISSUES_URL = `${GITHUB_REPO_URL}/issues`;
 export const GITHUB_SOURCE_ZIP_URL = `${GITHUB_REPO_URL}/archive/refs/tags/${APP_VERSION}.zip`;
 export const GITHUB_SOURCE_TAR_URL = `${GITHUB_REPO_URL}/archive/refs/tags/${APP_VERSION}.tar.gz`;
 
-export const GITHUB_API_RELEASE_URL = `https://api.github.com/repos/Hanishuchiha/mcset/releases/tags/${APP_VERSION}`;
+export const GITHUB_API_RELEASE_URL = 'https://api.github.com/repos/Hanishuchiha/mcset/releases/latest';
 export const GITHUB_API_REPO_URL = 'https://api.github.com/repos/Hanishuchiha/mcset';
 
 export const RECOMMENDED_PROMPT =
@@ -157,14 +161,145 @@ export const PLATFORM_LABELS: Record<PlatformId, string> = {
   linux: 'Linux',
 };
 
-export function getPlatformAssets(platform: PlatformId): {
+export function getPlatformAssets(
+  platform: PlatformId,
+  assets: readonly ReleaseAsset[] = RELEASE_ASSETS
+): {
   primary: ReleaseAsset;
   secondary: ReleaseAsset[];
 } {
-  const matching = RELEASE_ASSETS.filter((asset) => asset.platform === platform);
-  const primary = matching.find((asset) => asset.isPrimary) ?? matching[0];
-  const secondary = matching.filter((asset) => asset.id !== primary.id);
+  const matching = assets.filter((asset) => asset.platform === platform);
+  const fallbackMatching = RELEASE_ASSETS.filter((asset) => asset.platform === platform);
+  const pool = matching.length > 0 ? matching : fallbackMatching;
+  const primary = pool.find((asset) => asset.isPrimary) ?? pool[0];
+  const secondary = pool.filter((asset) => asset.id !== primary.id);
   return { primary, secondary };
+}
+
+interface GithubReleaseAssetApi {
+  name?: string;
+  browser_download_url?: string;
+  size?: number;
+  download_count?: number;
+  digest?: string | null;
+}
+
+interface AssetSpec {
+  id: string;
+  platform: PlatformId;
+  label: string;
+  ctaLabel: string;
+  shortLabel: string;
+  archNote: string;
+  isPrimary?: boolean;
+  match: (name: string) => boolean;
+}
+
+const ASSET_SPECS: readonly AssetSpec[] = [
+  {
+    id: 'win-setup',
+    platform: 'windows',
+    label: 'Windows Installer (.exe)',
+    ctaLabel: 'Download for Windows (x64 Installer)',
+    shortLabel: 'x64 Installer (.exe)',
+    archNote: 'Windows 10 / 11 (x64)',
+    isPrimary: true,
+    match: (n) => n.endsWith('_x64-setup.exe') || n.endsWith('-setup.exe'),
+  },
+  {
+    id: 'win-portable',
+    platform: 'windows',
+    label: 'Portable mcset.exe',
+    ctaLabel: 'Download Portable mcset.exe',
+    shortLabel: 'Portable mcset.exe',
+    archNote: 'Standalone Portable (x64)',
+    match: (n) => n === 'mcset.exe',
+  },
+  {
+    id: 'win-msi',
+    platform: 'windows',
+    label: 'Windows Installer (.msi)',
+    ctaLabel: 'Download Windows MSI (.msi)',
+    shortLabel: '.msi Installer',
+    archNote: 'Enterprise / MSI (x64)',
+    match: (n) => n.endsWith('.msi'),
+  },
+  {
+    id: 'mac-dmg',
+    platform: 'macos',
+    label: 'macOS Disk Image (.dmg)',
+    ctaLabel: 'Download for macOS (Apple Silicon .dmg)',
+    shortLabel: 'Apple Silicon (.dmg)',
+    archNote: 'Apple Silicon (M1–M4 / aarch64)',
+    isPrimary: true,
+    match: (n) => n.endsWith('.dmg'),
+  },
+  {
+    id: 'mac-tar',
+    platform: 'macos',
+    label: 'macOS App Tarball (.app.tar.gz)',
+    ctaLabel: 'Download macOS Archive (.app.tar.gz)',
+    shortLabel: '.app.tar.gz',
+    archNote: 'Apple Silicon Bundle Archive',
+    match: (n) => n.endsWith('.app.tar.gz'),
+  },
+  {
+    id: 'linux-appimage',
+    platform: 'linux',
+    label: 'Linux Portable (.AppImage)',
+    ctaLabel: 'Download for Linux (.AppImage)',
+    shortLabel: '.AppImage (x86_64)',
+    archNote: 'Universal Linux (x86_64)',
+    isPrimary: true,
+    match: (n) => n.endsWith('.AppImage'),
+  },
+  {
+    id: 'linux-deb',
+    platform: 'linux',
+    label: 'Debian / Ubuntu Package (.deb)',
+    ctaLabel: 'Download .deb Package',
+    shortLabel: '.deb (Debian / Ubuntu)',
+    archNote: 'Ubuntu / Debian (amd64)',
+    match: (n) => n.endsWith('.deb'),
+  },
+  {
+    id: 'linux-rpm',
+    platform: 'linux',
+    label: 'Fedora / RHEL Package (.rpm)',
+    ctaLabel: 'Download .rpm Package',
+    shortLabel: '.rpm (Fedora / RHEL)',
+    archNote: 'Fedora / RHEL (x86_64)',
+    match: (n) => n.endsWith('.rpm'),
+  },
+];
+
+function formatSizeMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function mapGithubAssets(rawAssets: GithubReleaseAssetApi[], tagName: string): ReleaseAsset[] {
+  const mapped: ReleaseAsset[] = [];
+  for (const spec of ASSET_SPECS) {
+    const found = rawAssets.find((item) => typeof item.name === 'string' && spec.match(item.name));
+    if (!found || !found.name || !found.browser_download_url) continue;
+    const sizeBytes = typeof found.size === 'number' ? found.size : 0;
+    const rawDigest = typeof found.digest === 'string' ? found.digest.replace(/^sha256:/i, '') : '';
+    mapped.push({
+      id: spec.id,
+      platform: spec.platform,
+      label: spec.label,
+      ctaLabel: spec.ctaLabel,
+      shortLabel: spec.shortLabel,
+      filename: found.name,
+      url: found.browser_download_url,
+      sizeBytes,
+      sizeLabel: sizeBytes > 0 ? formatSizeMb(sizeBytes) : 'Installer',
+      sha256: rawDigest || `Verify on GitHub Releases (${tagName})`,
+      archNote: spec.archNote,
+      isPrimary: spec.isPrimary,
+    });
+  }
+  return mapped;
 }
 
 export function detectVisitorEnvironment(): VisitorEnvironment {
@@ -220,15 +355,31 @@ export async function fetchLiveRepoStats(signal?: AbortSignal): Promise<LiveRepo
     ]);
 
     let totalDownloads: number | null = null;
+    let latestVersion: string | null = null;
+    let releaseUrl: string | null = null;
+    let assets: readonly ReleaseAsset[] | null = null;
+
     if (releaseRes.ok) {
       const releaseJson = (await releaseRes.json()) as {
-        assets?: Array<{ download_count?: number }>;
+        tag_name?: string;
+        html_url?: string;
+        assets?: GithubReleaseAssetApi[];
       };
+      if (typeof releaseJson.tag_name === 'string' && releaseJson.tag_name.trim()) {
+        latestVersion = releaseJson.tag_name.trim();
+      }
+      if (typeof releaseJson.html_url === 'string' && releaseJson.html_url.trim()) {
+        releaseUrl = releaseJson.html_url.trim();
+      }
       if (Array.isArray(releaseJson.assets)) {
         totalDownloads = releaseJson.assets.reduce(
           (sum, item) => sum + (typeof item.download_count === 'number' ? item.download_count : 0),
           0
         );
+        const mapped = mapGithubAssets(releaseJson.assets, latestVersion || APP_VERSION);
+        if (mapped.length > 0) {
+          assets = mapped;
+        }
       }
     }
 
@@ -240,13 +391,27 @@ export async function fetchLiveRepoStats(signal?: AbortSignal): Promise<LiveRepo
       }
     }
 
-    const result: LiveRepoStats = { totalDownloads, stars, loaded: true };
-    if (totalDownloads !== null || stars !== null) {
+    const result: LiveRepoStats = {
+      totalDownloads,
+      stars,
+      loaded: true,
+      latestVersion,
+      releaseUrl,
+      assets,
+    };
+    if (totalDownloads !== null || stars !== null || assets !== null) {
       cachedStats = result;
     }
     return result;
   } catch {
-    return { totalDownloads: null, stars: null, loaded: true };
+    return {
+      totalDownloads: null,
+      stars: null,
+      loaded: true,
+      latestVersion: null,
+      releaseUrl: null,
+      assets: null,
+    };
   }
 }
 

@@ -37,12 +37,14 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'link' | 'xattr' | null>(null);
 
-  const { primary, secondary } = getPlatformAssets(selectedOs);
+  const version = stats.latestVersion || APP_VERSION;
+  const releaseUrl = stats.releaseUrl || GITHUB_RELEASE_TAG_URL;
+  const { primary, secondary } = getPlatformAssets(selectedOs, stats.assets ?? undefined);
 
   const shareText = `Download MCSet on PC — Free local Minecraft server manager with zero port forwarding & AI Technician: ${SITE_URL}`;
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   const emailUrl = `mailto:?subject=${encodeURIComponent(
-    `MCSet (${APP_VERSION}) — Download link for my PC`
+    `MCSet (${version}) — Download link for my PC`
   )}&body=${encodeURIComponent(
     `Open this link on your Windows, Mac, or Linux PC to download MCSet:\n${SITE_URL}\n\nIncludes Portal tunneling (zero port forwarding), 1-click Modrinth modpacks, and free OpenRouter AI Technician.`
   )}`;
@@ -69,7 +71,7 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
             <div className="mb-5 flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-mono text-xs font-semibold text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {APP_VERSION} Release
+                {version} Release
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/80 px-3 py-1 text-xs font-medium text-slate-300">
                 PolyForm Noncommercial
@@ -193,7 +195,7 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
                   className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-700/90 bg-slate-900/90 px-4 py-3 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800"
                 >
                   <Layers className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <span>All Platforms &amp; Source ({APP_VERSION})</span>
+                  <span>All Platforms &amp; Source ({version})</span>
                 </button>
               </div>
 
@@ -212,7 +214,7 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
                 ))}
                 {selectedOs === 'macos' && (
                   <span className="text-[11px] text-amber-300/90">
-                    Apple Silicon (M1–M4) only in {APP_VERSION}
+                    Apple Silicon (M1–M4) only in {version}
                   </span>
                 )}
               </div>
@@ -242,12 +244,12 @@ export function Hero({ env, stats, onOpenAllPlatforms }: HeroProps) {
                   <div className="rounded-lg border border-slate-800 bg-[#070c14] p-3">
                     <div className="font-semibold text-white">Windows SmartScreen</div>
                     <p className="mt-1 text-slate-300">
-                      Because {APP_VERSION} is an unsigned indie release, Windows may show{' '}
+                      Because {version} is an unsigned indie release, Windows may show{' '}
                       <em className="text-slate-100">&ldquo;Windows protected your PC&rdquo;</em>. Click{' '}
                       <strong className="text-emerald-300">More info &rarr; Run anyway</strong>, or verify the SHA-256
                       hash via PowerShell or{' '}
                       <a
-                        href={GITHUB_RELEASE_TAG_URL}
+                        href={releaseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 text-emerald-400 underline underline-offset-2"

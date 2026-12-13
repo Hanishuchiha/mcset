@@ -15,6 +15,7 @@ const NAV_LINKS = [
 
 export function Navbar({ stats, onOpenAllPlatforms }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const version = stats.latestVersion || APP_VERSION;
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#030712]/85 backdrop-blur-md">
@@ -30,7 +31,7 @@ export function Navbar({ stats, onOpenAllPlatforms }: NavbarProps) {
           <div className="flex items-center gap-2">
             <span className="text-lg font-bold tracking-tight text-white">MCSet</span>
             <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-              {APP_VERSION}
+              {version}
             </span>
           </div>
         </a>

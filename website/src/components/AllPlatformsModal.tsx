@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, FileCode2, ShieldCheck, X } from 'lucide-react';
 import {
   APP_VERSION,
-  GITHUB_RELEASE_TAG_URL,
-  GITHUB_SOURCE_TAR_URL,
-  GITHUB_SOURCE_ZIP_URL,
+  GITHUB_LATEST_RELEASE_URL,
+  GITHUB_REPO_URL,
+  LiveRepoStats,
   PLATFORM_LABELS,
   PlatformId,
   RELEASE_ASSETS,
@@ -13,13 +13,18 @@ import {
 
 interface AllPlatformsModalProps {
   open: boolean;
+  stats: LiveRepoStats;
   onClose: () => void;
 }
 
 const GROUPS: PlatformId[] = ['windows', 'macos', 'linux'];
 
-export function AllPlatformsModal({ open, onClose }: AllPlatformsModalProps) {
+export function AllPlatformsModal({ open, stats, onClose }: AllPlatformsModalProps) {
   const [copiedHashId, setCopiedHashId] = useState<string | null>(null);
+  const version = stats.latestVersion || APP_VERSION;
+  const allAssets = stats.assets ?? RELEASE_ASSETS;
+  const sourceZipUrl = `${GITHUB_REPO_URL}/archive/refs/tags/${version}.zip`;
+  const sourceTarUrl = `${GITHUB_REPO_URL}/archive/refs/tags/${version}.tar.gz`;
 
   useEffect(() => {
     if (!open) return;
@@ -63,10 +68,10 @@ export function AllPlatformsModal({ open, onClose }: AllPlatformsModalProps) {
             <div>
               <div className="flex items-center gap-2">
                 <h2 id="all-platforms-title" className="text-lg font-bold text-white sm:text-xl">
-                  All Platforms &amp; Source ({APP_VERSION})
+                  All Platforms &amp; Source ({version})
                 </h2>
                 <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                  8 Verified Binaries
+                  {allAssets.length} Verified Binaries
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-400 sm:text-sm">
@@ -85,7 +90,7 @@ export function AllPlatformsModal({ open, onClose }: AllPlatformsModalProps) {
 
           <div className="space-y-6 p-5 sm:p-6">
             {GROUPS.map((platform) => {
-              const assets = RELEASE_ASSETS.filter((item) => item.platform === platform);
+              const assets = allAssets.filter((item) => item.platform === platform);
               return (
                 <div key={platform}>
                   <div className="mb-2.5 flex items-center justify-between">
@@ -93,7 +98,7 @@ export function AllPlatformsModal({ open, onClose }: AllPlatformsModalProps) {
                       {PLATFORM_LABELS[platform]}
                     </h3>
                     {platform === 'macos' && (
-                      <span className="text-[11px] text-amber-300/90">Apple Silicon (aarch64) only in {APP_VERSION}</span>
+                      <span className="text-[11px] text-amber-300/90">Apple Silicon (aarch64) only in {version}</span>
                     )}
                   </div>
 
@@ -156,25 +161,25 @@ export function AllPlatformsModal({ open, onClose }: AllPlatformsModalProps) {
               <div>
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-300">
                   <FileCode2 className="h-4 w-4 text-cyan-400" />
-                  Source Code ({APP_VERSION})
+                  Source Code ({version})
                 </h3>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <a
-                    href={GITHUB_SOURCE_ZIP_URL}
+                    href={sourceZipUrl}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
                   >
                     <Download className="h-3.5 w-3.5 text-cyan-400" />
                     Source (.zip)
                   </a>
                   <a
-                    href={GITHUB_SOURCE_TAR_URL}
+                    href={sourceTarUrl}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-slate-500"
                   >
                     <Download className="h-3.5 w-3.5 text-cyan-400" />
                     Source (.tar.gz)
                   </a>
                   <a
-                    href={GITHUB_RELEASE_TAG_URL}
+                    href={stats.releaseUrl || GITHUB_LATEST_RELEASE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
